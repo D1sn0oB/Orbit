@@ -168,9 +168,15 @@ struct Home: View {
     func go(_ b: Bot) { selected = b.id; panel = nil }
     func row(_ b: Bot) -> some View {
         NavigationLink(value: b.id) {
-            HStack(spacing: 14) {
+                HStack(spacing: 14) {
                 Face(bot: b).overlay(alignment: .bottomTrailing) {
-                    if b.pinned { Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).offset(x: 3, y: 3) }
+                    if b.pinned {
+                        ZStack {
+                            Circle().fill(Color(red: 1, green: 0.596, blue: 0)).frame(width: 15, height: 15)
+                            Image(systemName: "star.fill").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
+                        }
+                        .offset(x: 3, y: 3)
+                    }
                 }
                 Text(b.name)
             }.padding(.vertical, 6)
@@ -182,7 +188,17 @@ struct Home: View {
         NavigationSplitView {
             List(selection: $selected) {
                 Section("已置顶") { ForEach(bots.filter { $0.pinned }) { row($0) } }
-                if !pinnedOnly { Section { ForEach(bots.filter { !$0.pinned }) { row($0) } } }
+                if !pinnedOnly {
+                    if bots.contains(where: { $0.pinned }) && bots.contains(where: { !$0.pinned }) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(height: 0.5)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .allowsHitTesting(false)
+                    }
+                    Section { ForEach(bots.filter { !$0.pinned }) { row($0) } }
+                }
             }.navigationSplitViewColumnWidth(min: 225, ideal: 285, max: 390)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("搜索", systemImage: "magnifyingglass") { panel = .search } }
