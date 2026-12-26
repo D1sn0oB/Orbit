@@ -9,6 +9,12 @@ enum Panel: String, Identifiable {
     var id: String { rawValue }
 }
 
+private struct BotGroup: Identifiable {
+    let name: String
+    let bots: [Bot]
+    var id: String { name }
+}
+
 struct Home: View {
     @State private var bots = [
         Bot(name: "云朵", mark: 0, tint: 0, pinned: true),
@@ -31,6 +37,17 @@ struct Home: View {
     private var visibleBots: [Bot] { bots.filter { showsHidden || !$0.hidden } }
     private var current: Bot { bots.first { $0.id == selected } ?? bots[0] }
     private var peers: [Bot] { bots.filter { $0.id != current.id && !$0.hidden } }
+    private var regularBots: [Bot] { visibleBots.filter { !$0.pinned } }
+    private var ungroupedBots: [Bot] { regularBots.filter { $0.groupName == nil } }
+    private var groupedBotSections: [BotGroup] {
+        let membersByName = Dictionary(grouping: regularBots.filter { $0.groupName != nil }) { bot in
+            bot.groupName ?? ""
+        }
+        return membersByName.keys.sorted().compactMap { name in
+            guard let members = membersByName[name] else { return nil }
+            return BotGroup(name: name, bots: members)
+        }
+    }
 
     func go(_ bot: Bot) {
         selected = bot.id
@@ -108,8 +125,7 @@ struct Home: View {
                     ForEach(visibleBots.filter { $0.pinned }) { row($0) }
                 }
                 if !pinnedOnly {
-                    let regular = visibleBots.filter { !$0.pinned }
-                    if visibleBots.contains(where: { $0.pinned }) && !regular.isEmpty {
+                    if visibleBots.contains(where: { $0.pinned }) && !regularBots.isEmpty {
                         Rectangle()
                             .fill(Color.primary.opacity(0.14))
                             .frame(height: 0.5)
@@ -117,11 +133,12 @@ struct Home: View {
                             .listRowBackground(Color.clear)
                             .allowsHitTesting(false)
                     }
-                    let ungrouped = regular.filter { $0.groupName == nil }
-                    Section { ForEach(ungrouped) { row($0) } }
-                    ForEach(Array(Set(regular.compactMap(\.groupName))).sorted(), id: \.self) { groupName in
-                        Section(groupName) {
-                            ForEach(regular.filter { $0.groupName == groupName }) { row($0) }
+                    Section {
+                        ForEach(ungroupedBots) { bot in row(bot) }
+                    }
+                    ForEach(groupedBotSections) { group in
+                        Section(group.name) {
+                            ForEach(group.bots) { bot in row(bot) }
                         }
                     }
                 }
