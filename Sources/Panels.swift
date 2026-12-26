@@ -26,19 +26,8 @@ struct PanelView: View {
                     }.onAppear { focus = true }
                 case .info:
                     VStack(spacing:20) { Face(bot:bot,size:74); Text(bot.name).font(.title.bold()); Text("演示成员 · 本机临时会话").foregroundStyle(.secondary); Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced()) }
-                case .thread:
-                    List {
-                        Section("参与成员 · 点击切换会话") { ForEach(others) { b in jump(b) } }
-                        Section("模拟交流记录") {
-                            ForEach(others.indices,id:\.self) { i in
-                                let b = others[i]
-                                Label { Text("\(bot.name) → \(b.name)：下一步你建议做什么？") } icon: { Face(bot:bot,size:20) }
-                                Label { Text(i == 0 ? "我来整理需求和待确认的问题。" : "我来做原型，先验证消息往来。") } icon: { Face(bot:b,size:20) }
-                            }
-                        }
-                    }
                 }
-            }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .thread ? "讨论详情" : kind == .info ? "查看资料" : "搜索")
+            }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .info ? "查看资料" : "搜索")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭",systemImage:"xmark") { dismiss() } } }
         }.presentationBackground(.regularMaterial).presentationCornerRadius(30).presentationDragIndicator(.hidden).presentationSizing(.form)

@@ -4,6 +4,8 @@ struct Chat: View {
     let bot: Bot
     let peers: [Bot]
     @Binding var panel: Panel?
+    let openThread: (Bot) -> Void
+    let goToBot: (Bot) -> Void
     @State private var draft = ""
     @State private var lines: [String] = []
     @State private var choices = true
@@ -40,14 +42,29 @@ struct Chat: View {
                             Text("新消息").font(.caption.weight(.semibold)).foregroundStyle(.blue)
                             Rectangle().fill(.blue.opacity(0.4)).frame(height:1)
                         }
-                        Button { panel = .thread } label: {
+                        Menu {
+                            Section("打开交流记录") {
+                                ForEach(peers) { peer in
+                                    Button {
+                                        openThread(peer)
+                                    } label: { Label(peer.name, systemImage: "bubble.left.and.bubble.right") }
+                                }
+                            }
+                            Section {
+                                ForEach(peers) { peer in
+                                    Button {
+                                        goToBot(peer)
+                                    } label: { Label("前往 \(peer.name)", systemImage: "arrow.up.forward.square") }
+                                }
+                            }
+                        } label: {
                             HStack(spacing:7) {
-                                Text("2 条消息，与")
+                                Text("4 条消息，与")
                                 HStack(spacing:-2) { ForEach(peers) { Face(bot:$0,size:19) } }
                                 Text("\(peers.count) 个 Bot")
                                 Image(systemName:"chevron.right").font(.caption2.weight(.bold))
                             }.font(.subheadline).foregroundStyle(.secondary).padding(.vertical,5).contentShape(Rectangle())
-                        }.buttonStyle(.plain).frame(maxWidth:.infinity)
+                        }.menuStyle(.borderlessButton).frame(maxWidth:.infinity)
                         bubble("刚才我和 \(peers[0].name) 聊过了。我们觉得先明确你希望我优先帮忙的方向会更有效。")
                         if choices {
                             VStack(alignment:.leading,spacing:11) {
