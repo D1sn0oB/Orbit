@@ -4,13 +4,14 @@ import SwiftUI
     var body: some Scene { WindowGroup { Home() } }
 }
 let palette: [Color] = [.primary,.brown,.red,.orange,.yellow,.green,.mint,.blue,.purple,.pink,.gray]
-let marks = ["circle.fill","cloud.fill","square.fill","sparkle","seal.fill","heart.fill","flower.fill","drop.fill","capsule.fill","triangle.fill","pentagon.fill","star.fill","hexagon.fill","snowflake"]
+let marks = ["circle.fill","cloud.fill","square.fill","sparkle","seal.fill","heart.fill","pawprint.fill","drop.fill","capsule.fill","triangle.fill","pentagon.fill","star.fill","hexagon.fill","snowflake"]
 struct Bot: Identifiable {
     let id = UUID()
     var name: String
     var mark: Int
     var tint: Int
     var pinned = false
+    var showsDemoConversation = true
     var color: Color { palette[tint] }
 }
 struct Face: View {
@@ -96,7 +97,7 @@ struct Home: View {
             Button("取消",role:.cancel) {}
             Button("保存") { if let i = bots.firstIndex(where:{$0.id == selected}), !newName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { bots[i].name = newName } }
         }.sheet(item:$panel) { p in
-            PanelView(kind:p, bot:current, others:Array(peers.prefix(2)), bots:bots.sorted { (recent.firstIndex(of:$0.id) ?? 999) < (recent.firstIndex(of:$1.id) ?? 999) }, go:go, add:{ b in bots.append(b); go(b) })
+            PanelView(kind:p, bot:current, others:Array(peers.prefix(2)), bots:bots.sorted { (recent.firstIndex(of:$0.id) ?? 999) < (recent.firstIndex(of:$1.id) ?? 999) }, go:go, add:{ b in var fresh = b; fresh.showsDemoConversation = false; bots.append(fresh); go(fresh) })
         }
     }
 }
