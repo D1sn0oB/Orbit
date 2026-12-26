@@ -7,13 +7,14 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Build SwiftUI app
         run: |
           set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer || true
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           command -v xcodegen || brew install xcodegen
