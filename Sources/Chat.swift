@@ -10,6 +10,8 @@ struct Chat: View {
     @State private var query = ""
     @FocusState private var typing: Bool
     @State private var searching = false
+    @State private var welcome: String?
+    @State private var isThinking = false
     let options = [
         "技术拆解与开发（例如 iPad 助理原型）",
         "每日资讯速览与提醒",
@@ -80,17 +82,44 @@ struct Chat: View {
                             bubble("已在本会话记录。演示模式不会发起模型请求。")
                         }
                     } else {
-                        ContentUnavailableView {
-                            Face(bot:bot,size:54).padding(.bottom,6)
-                            Text("和 \(bot.name) 开始聊天")
-                        } description: {
-                            Text("这是一个全新的会话。接入 AI 后，回复会显示在这里。")
-                        }.frame(maxWidth:.infinity,minHeight:300)
+                        if isThinking {
+                            HStack(spacing:11) {
+                                Face(bot:bot,size:24).symbolEffect(.pulse,options:.repeating)
+                                Text("正在仔细思考").font(.subheadline).foregroundStyle(.secondary)
+                                ProgressView().controlSize(.small)
+                            }.padding(.top,24).transition(.opacity.combined(with:.scale(scale:0.96,anchor:.leading)))
+                        }
+                        if let welcome {
+                            bubble(welcome).transition(.move(edge:.bottom).combined(with:.opacity))
+                        }
+                        ForEach(lines.indices,id:\.self) { i in
+                            bubble(lines[i],mine:true)
+                            bubble("这是本地演示版本，尚未连接 AI API。")
+                        }
+                        if welcome == nil && !isThinking {
+                            ContentUnavailableView {
+                                Face(bot:bot,size:54).padding(.bottom,6)
+                                Text("和 \(bot.name) 开始聊天")
+                            } description: {
+                                Text("这是一个全新的会话。")
+                            }.frame(maxWidth:.infinity,minHeight:260)
+                        }
                     }
                     Color.clear.frame(height:1).id("end")
                 }.padding(.horizontal,22).padding(.vertical,18)
             }.scrollDismissesKeyboard(.interactively)
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
+        }
+        .onAppear {
+            guard !bot.showsDemoConversation, welcome == nil, !isThinking else { return }
+            isThinking = true
+            DispatchQueue.main.asyncAfter(deadline:.now() + 1.15) {
+                guard !bot.showsDemoConversation else { return }
+                withAnimation(.spring(response:0.48,dampingFraction:0.82)) {
+                    isThinking = false
+                    welcome = "你好！我是 \(bot.name)。我先检查了当前可用信息：这是本地演示版，尚未连接 AI API，所以无法读取模型账户额度；任务中心也还没有接入。告诉我你现在最希望我负责什么？"
+                }
+            }
         }
         .safeAreaInset(edge:.bottom) {
             GlassEffectContainer(spacing:10) {

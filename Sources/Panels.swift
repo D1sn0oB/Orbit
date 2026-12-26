@@ -92,7 +92,10 @@ struct PanelView: View {
                 Text("仅用于界面预览，退出应用后不保留。").font(.footnote).foregroundStyle(.secondary)
             }.padding()
         }.safeAreaInset(edge:.bottom) {
-            Button { var b = draft; b.name = clean; add(b) } label: { Text("创建").bold().frame(maxWidth:.infinity).padding(.vertical,7) }.buttonStyle(.glassProminent).tint(draft.color).disabled(clean.isEmpty).padding()
+            Button { var b = draft; b.name = clean; add(b) } label: {
+                Text("创建").font(.headline.weight(.semibold)).foregroundStyle(.white).frame(maxWidth:.infinity).padding(.vertical,15)
+                    .background(clean.isEmpty ? Color(uiColor:.systemGray2) : Color.black,in:Capsule())
+            }.buttonStyle(.plain).disabled(clean.isEmpty).padding(.horizontal,2).padding(.bottom,2)
         }
     }
 }
