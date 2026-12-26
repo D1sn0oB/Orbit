@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: macos-15
@@ -30,3 +30,11 @@ jobs:
           name: Orbit-0.1.0-LiveContainer
           path: Orbit-0.1.0-unsigned.ipa
           if-no-files-found: error
+      - name: Publish direct IPA release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: Orbit 0.1.0 LiveContainer IPA
+          body: '原生 iPadOS 26 Liquid Glass 演示版，供 LiveContainer 加载。'
+          files: Orbit-0.1.0-unsigned.ipa
+          make_latest: true
