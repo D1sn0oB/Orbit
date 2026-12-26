@@ -4,38 +4,63 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: orbit-ipad-build
+  cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 25
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Build SwiftUI app
+      - name: Select Xcode 26 or newer and verify iOS SDK
+        shell: bash
         run: |
           set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer || true
+          XCODE_APP="$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' -print | sort -V | tail -n 1)"
+          if [ -z "$XCODE_APP" ]; then
+            echo 'No Xcode 26 installation found on this macOS Runner.'
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release -destination 'generic/platform=iOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
-          mkdir Payload
-          ditto out/Build/Products/Release-iphoneos/Orbit.app Payload/Orbit.app
-          test -x Payload/Orbit.app/Orbit
-          plutil -lint Payload/Orbit.app/Info.plist
-          ditto -c -k --keepParent Payload Orbit-0.1.1-unsigned.ipa
-          unzip -tq Orbit-0.1.1-unsigned.ipa
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK $SDK_VERSION"
+          SDK_MAJOR="${SDK_VERSION%%.*}"
+          if [ "$SDK_MAJOR" -lt 26 ]; then echo 'iOS SDK 26 or newer is required.'; exit 1; fi
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build unsigned Release for iPad ARM64
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Orbit.xcodeproj \
+            -scheme Orbit \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -sdk iphoneos \
+            -derivedDataPath .build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY='-' \
+            clean build
+      - name: Package LiveContainer IPA
+        run: |
+          set -euo pipefail
+          APP="$(find .build -type d -path '*/Release-iphoneos/Orbit.app' -print -quit)"
+          [ -d "$APP" ] || { echo 'Orbit.app not found'; exit 1; }
+          mkdir -p Payload
+          ditto "$APP" Payload/Orbit.app
+          ditto -c -k --keepParent Payload Orbit-0.1.1-LiveContainer.ipa
+          unzip -tq Orbit-0.1.1-LiveContainer.ipa
+          file Orbit-0.1.1-LiveContainer.ipa
+          ls -lh Orbit-0.1.1-LiveContainer.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-0.1.1-LiveContainer
-          path: Orbit-0.1.1-unsigned.ipa
+          name: Orbit-0.1.1-LiveContainer-IPA
+          path: Orbit-0.1.1-LiveContainer.ipa
           if-no-files-found: error
-      - name: Publish direct IPA release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.1.1
-          name: Orbit 0.1.1 LiveContainer IPA
-          body: '原生 iPadOS 26 Liquid Glass 演示版，供 LiveContainer 加载。'
-          files: Orbit-0.1.1-unsigned.ipa
-          make_latest: true
+          retention-days: 30
