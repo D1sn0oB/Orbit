@@ -48,54 +48,67 @@ struct PanelView: View {
     }
     var editor: some View {
         ScrollView {
-            VStack(spacing:25) {
-                Face(bot:draft,size:72)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce,value:draft.mark)
-                    .rotationEffect(.degrees(Double((draft.mark % 5) - 2) * 2.2))
-                    .scaleEffect(1.03)
-                    .animation(.spring(response:0.48,dampingFraction:0.62),value:draft.mark)
-                    .animation(.spring(response:0.48,dampingFraction:0.62),value:draft.tint)
-                    .padding(.top,14)
-                TextField("",text:$draft.name,prompt:Text("为 Bot 取个名字").foregroundStyle(.secondary))
-                    .multilineTextAlignment(.center).font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal,18).padding(.vertical,17)
-                    .glassEffect(.regular.tint(.white).interactive(),in:RoundedRectangle(cornerRadius:18,style:.continuous))
-                    .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).stroke(Color.primary.opacity(0.055),lineWidth:1))
-                    .padding(.horizontal,2)
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:5),spacing:10) {
-                    ForEach(marks.indices,id:\.self) { i in
+            VStack(spacing: 18) {
+                Face(bot: draft, size: 74)
+                    .padding(.top, 6)
+                TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.72, green: 0.72, blue: 0.74)))
+                    .multilineTextAlignment(.center)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .glassEffect(.regular.tint(.white).interactive(), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Color.black.opacity(0.035), lineWidth: 1))
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 9) {
+                    ForEach(marks, id: \.self) { i in
                         Button {
-                            withAnimation(.spring(response:0.48,dampingFraction:0.58)) { draft.mark = i }
+                            withAnimation(.interactiveSpring(response: 0.52, dampingFraction: 0.82, blendDuration: 0.18)) { draft.mark = i }
                         } label: {
-                            Face(bot:Bot(name:"",mark:i,tint:draft.tint),size:31)
-                                .frame(width:48,height:48)
-                                .background(draft.mark == i ? Color(uiColor:.secondarySystemFill) : .clear,in:RoundedRectangle(cornerRadius:15,style:.continuous))
-                                .overlay(RoundedRectangle(cornerRadius:15,style:.continuous).stroke(Color.primary.opacity(draft.mark == i ? 0.20 : 0),lineWidth:1.5))
-                                .scaleEffect(draft.mark == i ? 1.08 : 1)
-                                .animation(.spring(response:0.38,dampingFraction:0.62),value:draft.mark)
-                        }.buttonStyle(.plain).accessibilityLabel("头像样式 \(i+1)")
+                            Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 32)
+                                .frame(width: 50, height: 50)
+                                .background(Color.clear, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.black.opacity(draft.mark == i ? 0.22 : 0), lineWidth: 1.5))
+                                .scaleEffect(draft.mark == i ? 1.04 : 1)
+                                .animation(.interactiveSpring(response: 0.45, dampingFraction: 0.78), value: draft.mark)
+                        }.buttonStyle(.plain).accessibilityLabel("头像样式 \(i + 1)")
                     }
-                }.frame(maxWidth:310).padding(.top,2)
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:6),spacing:4) {
-                    ForEach(palette.indices,id:\.self) { i in
+                }.frame(maxWidth: 310)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 3) {
+                    ForEach(palette.indices, id: \.self) { i in
                         Button {
-                            withAnimation(.spring(response:0.42,dampingFraction:0.68)) { draft.tint = i }
+                            withAnimation(.easeInOut(duration: 0.22)) { draft.tint = i }
                         } label: {
-                            Circle().fill(palette[i]).frame(width:23,height:23).padding(8)
-                                .overlay(Circle().stroke(Color.primary.opacity(i == draft.tint ? 0.32 : 0),lineWidth:2).padding(3))
-                                .scaleEffect(i == draft.tint ? 1.08 : 1)
-                                .animation(.spring(response:0.38,dampingFraction:0.62),value:draft.tint)
-                        }.buttonStyle(.plain).accessibilityLabel("颜色 \(i+1)")
+                            Circle().fill(palette[i]).frame(width: 23, height: 23).padding(8)
+                                .overlay(Circle().stroke(Color.black.opacity(i == draft.tint ? 0.3 : 0), lineWidth: 2).padding(3))
+                                .scaleEffect(i == draft.tint ? 1.06 : 1)
+                                .animation(.easeInOut(duration: 0.2), value: draft.tint)
+                        }.buttonStyle(.plain).accessibilityLabel("颜色 \(i + 1)")
                     }
-                }.frame(maxWidth:410)
-                Text("仅用于界面预览，退出应用后不保留。").font(.footnote).foregroundStyle(.secondary)
-            }.padding()
-        }.safeAreaInset(edge:.bottom) {
-            Button { var b = draft; b.name = clean; add(b) } label: {
-                Text("创建").font(.headline.weight(.semibold)).foregroundStyle(.white).frame(maxWidth:.infinity).padding(.vertical,15)
-                    .background(clean.isEmpty ? Color(uiColor:.systemGray2) : Color.black,in:Capsule())
-            }.buttonStyle(.plain).disabled(clean.isEmpty).padding(.horizontal,2).padding(.bottom,2)
+                }.frame(maxWidth: 410)
+                Text("仅用于界面预览，退出应用后不保留。")
+                    .font(.footnote)
+                    .foregroundStyle(Color(red: 0.63, green: 0.63, blue: 0.65))
+                    .padding(.top, -2)
+                Button { var b = draft; b.name = clean; add(b) } label: {
+                    Text("创建")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(clean.isEmpty ? 0.72 : 1))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(clean.isEmpty ? disabledControlColor : .black, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(clean.isEmpty)
+                .padding(.top, -1)
+            }
+            .padding(.horizontal, 27)
+            .padding(.top, 5)
+            .padding(.bottom, 18)
         }
+        .scrollIndicators(.hidden)
     }
+
 }

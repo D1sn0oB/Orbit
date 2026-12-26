@@ -54,13 +54,13 @@ jobs:
           [ -d "$APP" ] || { echo 'Orbit.app not found'; exit 1; }
           mkdir -p Payload
           ditto "$APP" Payload/Orbit.app
-          ditto -c -k --keepParent Payload Orbit-0.1.1-LiveContainer.ipa
-          unzip -tq Orbit-0.1.1-LiveContainer.ipa
-          file Orbit-0.1.1-LiveContainer.ipa
-          ls -lh Orbit-0.1.1-LiveContainer.ipa
+          ditto -c -k --keepParent Payload Orbit-0.1.2-LiveContainer.ipa
+          unzip -tq Orbit-0.1.2-LiveContainer.ipa
+          file Orbit-0.1.2-LiveContainer.ipa
+          ls -lh Orbit-0.1.2-LiveContainer.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-0.1.1-LiveContainer-IPA
-          path: Orbit-0.1.1-LiveContainer.ipa
+          name: Orbit-0.1.2-LiveContainer-IPA
+          path: Orbit-0.1.2-LiveContainer.ipa
           if-no-files-found: error
           retention-days: 30

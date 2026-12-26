@@ -92,13 +92,28 @@ struct Chat: View {
             }.scrollDismissesKeyboard(.interactively)
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
         }
-        .safeAreaInset(edge:.bottom) {
-            GlassEffectContainer(spacing:10) {
-                HStack(spacing:10) {
-                    TextField("向\(bot.name)提问",text:$draft,axis:.vertical).focused($typing).lineLimit(1...5).padding(.horizontal,18).padding(.vertical,14).glassEffect(.regular,in:RoundedRectangle(cornerRadius:25,style:.continuous))
-                    Button { send(draft) } label: { Image(systemName:"arrow.up").font(.headline).frame(width:32,height:36) }.buttonStyle(.glassProminent).tint(bot.color).disabled(draft.isEmpty).accessibilityLabel("发送")
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 10) {
+                TextField("向\(bot.name)提问", text: $draft, axis: .vertical)
+                    .focused($typing)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(Color(uiColor: .systemBackground).opacity(0.92), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                Button { send(draft) } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.color, in: Circle())
                 }
-            }.padding(.horizontal,18).padding(.bottom,10)
+                .buttonStyle(.plain)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("发送")
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
         }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in
             if event.object as? UUID == bot.id { typing = false; panel = nil; query = ""; searching = true }
