@@ -10,7 +10,7 @@ struct Chat: View {
     let preview: (String) -> Void
     let stopMotion: () -> Void
     @State private var draft = ""
-    @State private var lines: [String] = []
+    @Binding var lines: [String]
     @State private var choices = true
     @State private var query = ""
     @FocusState private var typing: Bool
@@ -71,7 +71,7 @@ struct Chat: View {
                             openThread(peer)
                         }, go: goToBot)
                         bubble(summary)
-                        if choices {
+                        if choices && lines.isEmpty {
                             VStack(alignment:.leading,spacing:11) {
                                 HStack(alignment:.firstTextBaseline) {
                                     Text("你更想让我先研究哪个方向？").font(.headline)

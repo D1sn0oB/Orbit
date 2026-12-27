@@ -16,21 +16,7 @@ let palette: [Color] = [
 let disabledControlColor = Color(red: 0.467, green: 0.467, blue: 0.467)
 let marks = Array(0..<14)
 
-struct Bot: Identifiable {
-    let id = UUID()
-    var name: String
-    var mark: Int
-    var tint: Int
-    var pinned = false
-    var showsDemoConversation = true
-    var groupName: String? = nil
-    var hidden = false
-    var unread = false
-    var activeJobs: Set<UUID> = []
-    var progressText = ""
-    var previewMotion = false
-    var animating: Bool { isRunning || previewMotion }
-    var isRunning: Bool { !activeJobs.isEmpty }
+extension Bot {
     var themeColor: Color { tint == 2 && mark != 13 ? Color(red: 194.0/255.0, green: 29.0/255.0, blue: 46.0/255.0) : color }
     var color: Color {
         mark == 13 ? Color(red: 143.0/255.0, green: 168.0/255.0, blue: 200.0/255.0) : palette[min(max(tint, 0), palette.count - 1)]

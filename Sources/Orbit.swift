@@ -9,19 +9,20 @@ enum Panel: String, Identifiable {
     var id: String { rawValue }
 }
 
-private struct BotGroup: Identifiable {
-    let name: String
-    let bots: [Bot]
-    var id: String { name }
-}
-
 struct Home: View {
-    @State private var bots = [
-        Bot(name: "云朵", mark: 0, tint: 0, pinned: true),
-        Bot(name: "小禾", mark: 2, tint: 8),
-        Bot(name: "小禾", mark: 7, tint: 0)
-    ]
-    @State private var selected: UUID?
+    @State private var workspace = OrbitSnapshot.starter()
+    @State private var storageURL: URL?
+    @State private var loaded = false
+    @State private var storageWarning: String?
+    @State private var manageGroups = false
+    private var bots: [Bot] {
+        get { workspace.bots }
+        nonmutating set { workspace.bots = newValue }
+    }
+    private var selected: UUID? {
+        get { workspace.selected }
+        nonmutating set { workspace.selected = newValue }
+    }
     @State private var panel: Panel?
     @State private var creatorMark = 0
     @State private var creatorTint = 0
@@ -33,7 +34,6 @@ struct Home: View {
     @State private var groupTarget: Bot?
     @State private var recent: [UUID] = []
     @State private var threadTarget: UUID?
-    @State private var excerpts: [UUID: String] = [:]
     private let emptyBot = Bot(name: "", mark: 0, tint: 0, showsDemoConversation: false)
     @State private var deleteTarget: UUID?
     @State private var confirmDelete = false
@@ -49,15 +49,40 @@ struct Home: View {
         visibleBots.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) }
     }
     private var regularBots: [Bot] { visibleBots.filter { !$0.pinned } }
-    private var ungroupedBots: [Bot] { regularBots.filter { $0.groupName == nil } }
-    private var groupedBotSections: [BotGroup] {
-        let membersByName = Dictionary(grouping: regularBots.filter { $0.groupName != nil }) { bot in
-            bot.groupName ?? ""
+    private var ungroupedBots: [Bot] { regularBots.filter { $0.groupID == nil } }
+    private func groupHeader(_ group: OrbitGroup) -> some View {
+        let total = bots.filter { $0.groupID == group.id }.count
+        return Button {
+            if let i = workspace.groups.firstIndex(where: { $0.id == group.id }) {
+                withAnimation(.easeInOut(duration: 0.2)) { workspace.groups[i].collapsed.toggle() }
+            }
+        } label: {
+            HStack {
+                Image(systemName: group.collapsed ? "chevron.right" : "chevron.down").font(.caption2.bold())
+                Text(group.name).lineLimit(1)
+                Spacer()
+                Text("\(total)/\(OrbitGroupRules.limit)").monospacedDigit()
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityValue(group.collapsed ? "已折叠" : "已展开")
+    }
+
+    private func restoreWorkspace() {
+        guard !loaded else { return }
+        loaded = true
+        guard !ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") else { return }
+        do {
+            let url = try OrbitDisk.url()
+            if let previous = try OrbitDisk.load(from: url) { workspace = previous }
+            storageURL = url
+        } catch {
+            storageWarning = "无法读取本地工作区。原文件未被覆盖，本次修改不会保存。"
         }
-        return membersByName.keys.sorted().compactMap { name in
-            guard let members = membersByName[name] else { return nil }
-            return BotGroup(name: name, bots: members)
-        }
+    }
+
+    private func persist(_ value: OrbitSnapshot) {
+        guard let storageURL else { return }
+        do { try OrbitDisk.save(value, to: storageURL); storageWarning = nil }
+        catch { storageWarning = "本地工作区保存失败。请检查可用空间；下次修改时会重新尝试。" }
     }
 
     func go(_ bot: Bot) {
@@ -105,7 +130,7 @@ struct Home: View {
         .contextMenu {
             Button(bot.unread ? "标为已读" : "标为未读", systemImage: "bubble.left") { setUnread(bot) }
             Button(bot.pinned ? "取消置顶" : "置顶", systemImage: bot.pinned ? "pin.slash" : "pin") { togglePinned(bot) }
-            Button("新建分组", systemImage: "folder.badge.plus") { groupTarget = bot }
+            Button("移动到分组", systemImage: "folder") { groupTarget = bot }
             ShareLink(item: "Orbit Bot 模板\n名称：\(bot.name)\n头像样式：\(bot.mark)\n主题色：\(bot.tint)") {
                 Label("分享为模板…", systemImage: "square.and.arrow.up")
             }
@@ -136,12 +161,12 @@ struct Home: View {
                 }
             }
         } preview: {
-            BotContextPreview(bot: bot, excerpt: excerpts[bot.id])
+            BotContextPreview(bot: bot, excerpt: workspace.messages[bot.id]?.last)
         }
     }
 
     private var sidebar: some View {
-            List(selection: $selected) {
+            List(selection: $workspace.selected) {
                 Section("已置顶") {
                     ForEach(visibleBots.filter { $0.pinned }) { row($0) }
                 }
@@ -157,10 +182,12 @@ struct Home: View {
                     Section {
                         ForEach(ungroupedBots) { bot in row(bot) }
                     }
-                    ForEach(groupedBotSections) { group in
-                        Section(group.name) {
-                            ForEach(group.bots) { bot in row(bot) }
-                        }
+                    ForEach(workspace.groups) { group in
+                        Section {
+                            if !group.collapsed {
+                                ForEach(regularBots.filter { $0.groupID == group.id }) { bot in row(bot) }
+                            }
+                        } header: { groupHeader(group) }
                     }
                 }
             }
@@ -173,6 +200,7 @@ struct Home: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
+                        Button("管理分组", systemImage: "folder") { manageGroups = true }
                         Toggle("只看置顶", isOn: $pinnedOnly)
                         Toggle("显示已隐藏", isOn: $showsHidden)
                     } label: {
@@ -188,8 +216,9 @@ struct Home: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Label("本地演示 · 0.1.5", systemImage: "person.crop.circle")
-                    .foregroundStyle(.secondary).padding()
+                Button { manageGroups = true } label: {
+                    Label("分组管理", systemImage: "folder").frame(maxWidth: .infinity)
+                }.buttonStyle(.glass).padding()
             }
     }
 
@@ -204,7 +233,8 @@ struct Home: View {
     private func conversation(_ bot: Bot) -> some View {
         Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
-             preview: { excerpts[bot.id] = $0 }, stopMotion: { stopMotion(bot.id) })
+             preview: { _ in }, stopMotion: { stopMotion(bot.id) },
+             lines: Binding(get: { workspace.messages[bot.id] ?? [] }, set: { workspace.messages[bot.id] = $0 }))
             .opacity(bot.id == current.id ? 1 : 0)
             .allowsHitTesting(bot.id == current.id)
             .accessibilityHidden(bot.id != current.id)
@@ -259,11 +289,22 @@ struct Home: View {
     var body: some View {
         NavigationSplitView { sidebar } detail: { detail }
         .onAppear {
+            restoreWorkspace()
             if selected == nil { selected = bots.dropFirst().first?.id ?? bots.first?.id }
             if ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") {
                 let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
                 scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { panel = .add }
+            }
+        }
+        .onChange(of: workspace) { old, value in
+            if old.bots != value.bots || old.groups != value.groups || old.messages != value.messages || old.selected != value.selected {
+                persist(value)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let storageWarning {
+                Text(storageWarning).font(.footnote).padding(10).background(.regularMaterial, in: Capsule()).padding(.bottom, 64)
             }
         }
         .onChange(of: selected) { _, id in
@@ -291,19 +332,18 @@ struct Home: View {
             Button("删除", role: .destructive) {
                 if let id = deleteTarget {
                     threadTarget = nil
-                    excerpts[id] = nil
+                    workspace.messages[id] = nil
                     bots.removeAll { $0.id == id }
                     if selected == id { selected = visibleBots.first?.id }
                 }
                 deleteTarget = nil
             }
         } message: { Text("此操作会移除本机演示成员。") }
+        .sheet(isPresented: $manageGroups) {
+            GroupManager(bots: $workspace.bots, groups: $workspace.groups).presentationSizing(.form)
+        }
         .sheet(item: $groupTarget) { bot in
-            GroupNameSheet(botName: bot.name, members: bots.filter { $0.id != bot.id }) { name in
-                if let index = bots.firstIndex(where: { $0.id == bot.id }) { bots[index].groupName = name }
-            }
-            .presentationBackground(.regularMaterial)
-            .presentationSizing(.form)
+            QuickGroupMove(bot: bot, bots: $workspace.bots, groups: $workspace.groups).presentationSizing(.form)
         }
         .sheet(item: $panel) { item in
             PanelView(
@@ -348,33 +388,6 @@ private struct BotContextPreview: View {
         .padding(14)
         .frame(width: 310)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-}
-
-private struct GroupNameSheet: View {
-    let botName: String
-    let members: [Bot]
-    let save: (String) -> Void
-    var full: Bool { members.filter { $0.groupName == name.trimmingCharacters(in: .whitespacesAndNewlines) }.count >= 15 }
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("分组名称") { TextField("例如：开发团队", text: $name) }
-                Section { Text(full ? "该组已有 15 个 Bot" : "将 \(botName) 移入这个分组。") }
-            }
-            .navigationTitle("新建分组")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !clean.isEmpty { save(clean); dismiss() }
-                    }.disabled(full || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
     }
 }
 
