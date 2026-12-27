@@ -1,13 +1,7 @@
 import SwiftUI
 
 extension Bot {
-    func displayName(in bots: [Bot]) -> String {
-        let matching = bots.filter { $0.name == name }
-        if matching.count > 1, let i = matching.firstIndex(where: { $0.id == id }) {
-            return "\(name) · \(i + 1)"
-        }
-        return name
-    }
+    func displayName(in bots: [Bot]) -> String { name }
 }
 
 struct DiscussionLink: View {

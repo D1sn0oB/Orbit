@@ -3,7 +3,7 @@ import SwiftUI
 let palette: [Color] = [
     Color(red: 0.000, green: 0.000, blue: 0.000),
     Color(red: 0.576, green: 0.392, blue: 0.224),
-    Color(red: 1.000, green: 0.149, blue: 0.235),
+    Color(red: 194.0/255.0, green: 29.0/255.0, blue: 46.0/255.0),
     Color(red: 1.000, green: 0.404, blue: 0.000),
     Color(red: 1.000, green: 0.596, blue: 0.000),
     Color(red: 0.000, green: 0.788, blue: 0.447),
@@ -32,7 +32,7 @@ struct Bot: Identifiable {
     var animating: Bool { isRunning || previewMotion }
     var isRunning: Bool { !activeJobs.isEmpty }
     var color: Color {
-        mark == 13 ? Color(red: 0.42, green: 0.48, blue: 0.96) : palette[min(max(tint, 0), palette.count - 1)]
+        mark == 13 ? Color(red: 143.0/255.0, green: 168.0/255.0, blue: 200.0/255.0) : palette[min(max(tint, 0), palette.count - 1)]
     }
 }
 
@@ -63,7 +63,7 @@ struct AvatarShape: Shape {
     init(mark: Int, front: Bool = false) {
         self.mark = mark
         self.front = front
-        contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
+        contour = AvatarVector(values: mark == 13 ? SnowflakeData.contour : (front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark]))
     }
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) * 0.5
@@ -86,18 +86,14 @@ struct AvatarShape: Shape {
         }
         path.closeSubpath()
         if mark == 13 {
-            let holes = front ? SnowflakeData.frontHoles : PortraitSamples.gaps[0].map { raw in
-                stride(from: 0, to: raw.count, by: 2).map { i in
-                    CGPoint(x: 96 + raw[i] * 184, y: 96 + raw[i+1] * 184)
-                }
-            }
-            for contour in holes {
-                guard let first = contour.first else { continue }
-                path.move(to: CGPoint(x: center.x + (first.x - 96) * scale / 184,
-                                      y: center.y + (first.y - 96) * scale / 184))
-                for point in contour.dropFirst() {
-                    path.addLine(to: CGPoint(x: center.x + (point.x - 96) * scale / 184,
-                                             y: center.y + (point.y - 96) * scale / 184))
+            let loops = front ? SnowflakeData.front : SnowflakeData.grid
+            for loop in loops.dropFirst() {
+                guard let first = loop.first else { continue }
+                path.move(to: CGPoint(x: center.x + CGFloat(first[0]) * min(rect.width, rect.height),
+                                      y: center.y + CGFloat(first[1]) * min(rect.width, rect.height)))
+                for point in loop.dropFirst() {
+                    path.addLine(to: CGPoint(x: center.x + CGFloat(point[0]) * min(rect.width, rect.height),
+                                             y: center.y + CGFloat(point[1]) * min(rect.width, rect.height)))
                 }
                 path.closeSubpath()
             }
@@ -155,8 +151,10 @@ struct Face: View {
                         AvatarShape(mark: bot.mark, front: front).stroke(.white.opacity(0.45),lineWidth: 1)
                     }
                 }
-            eye(0)
-            eye(5)
+            if bot.mark != 13 {
+                eye(0)
+                eye(5)
+            }
         }
         .frame(width: size, height: size)
         .compositingGroup()

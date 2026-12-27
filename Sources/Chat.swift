@@ -33,7 +33,20 @@ struct Chat: View {
         withAnimation(.spring(response:0.38,dampingFraction:0.82)) { lines.append(text); draft = ""; choices = false }
     }
     var sample: Bool { bot.showsDemoConversation && !peers.isEmpty }
-    var participantNames: String { peers.map { $0.displayName(in: peers) }.joined(separator: "、") }
+    var participantNames: String {
+        var seen = Set<String>()
+        var labels: [String] = []
+        for peer in peers where seen.insert(peer.name).inserted {
+            let count = peers.filter { $0.name == peer.name }.count
+            if count == 1 { labels.append(peer.name) }
+            else {
+                let numerals = ["", "", "两个", "三个", "四个", "五个", "六个", "七个", "八个", "九个", "十个"]
+                let quantity = count < numerals.count ? numerals[count] : "\(count)个"
+                labels.append("\(quantity)\(peer.name)")
+            }
+        }
+        return labels.joined(separator: "、")
+    }
     var summary: String { "我和\(participantNames)聊过了。我们建议先定下方向，再决定如何分工。" }
     var searchableMessages: [String] {
         let initial = sample ? options + ["你们几个一起讨论一下，下一步做什么？", summary] : []

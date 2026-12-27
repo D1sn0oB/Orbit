@@ -55,15 +55,8 @@ struct PanelView: View {
         HStack(spacing: 8) {
             ForEach(range, id: \.self) { i in
                 Button {
-                    let crossingSnowflake = (draft.mark == 13) != (i == 13)
-                    if crossingSnowflake {
-                        var transaction = Transaction(animation: nil)
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) { draft.mark = i }
-                    } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { draft.mark = i }
-                    }
-                    if !crossingSnowflake { motion += 1 }
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.68)) { draft.mark = i }
+                    motion += 1
                 } label: {
                     Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 41)
                         .overlay {
@@ -71,7 +64,7 @@ struct PanelView: View {
                                 .scaleEffect(1.21)
                         }
                         .frame(width: 50, height: 50).contentShape(Rectangle())
-                }.buttonStyle(SolidButtonStyle()).accessibilityLabel("头像样式 \(i+1)")
+                }.buttonStyle(AvatarPressStyle()).accessibilityLabel("头像样式 \(i+1)")
                     .accessibilityAddTraits(i == draft.mark ? .isSelected : [])
             }
         }
@@ -96,7 +89,6 @@ struct PanelView: View {
             VStack(spacing: 18) {
                 PortraitPreview(bot: draft, trigger: motion)
                     .padding(.top, 6)
-                if draft.mark == 13 { Color.clear.frame(height: 48).accessibilityHidden(true) }
                 TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Color(red: 0.76, green: 0.76, blue: 0.77)))
@@ -118,9 +110,6 @@ struct PanelView: View {
                         swatches(0..<6)
                         swatches(6..<11)
                     }.padding(.bottom, 13)
-                } else {
-                    AvatarShape(mark: 13).fill(draft.color, style: FillStyle(eoFill: true))
-                        .frame(width: 42, height: 42).frame(height: 58).padding(.bottom, 13).accessibilityLabel("雪花图案")
                 }
                 Button { var b = draft; b.name = clean; add(b) } label: {
                     Text("创建")
@@ -141,4 +130,12 @@ struct PanelView: View {
         .scrollIndicators(.hidden)
     }
 
+}
+
+private struct AvatarPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.84 : 1)
+            .animation(.spring(response: 0.24, dampingFraction: 0.52), value: configuration.isPressed)
+    }
 }
