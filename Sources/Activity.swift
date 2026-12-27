@@ -55,15 +55,19 @@ struct WorkLine: View {
         HStack(spacing: 9) {
             ActivityPortrait(bot:bot, size:27, active:true)
             Text(preview ? "运行动画预览" : bot.progressText)
-                .id(preview ? "preview" : bot.progressText)
-                .transition(.opacity).font(.body)
+                .font(.body).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(Color.primary.opacity(dim && !reduced ? 0.4 : 0.95))
                 .animation(reduced ? nil : .easeInOut(duration: 1.15).repeatForever(autoreverses:true),value:dim)
                 .onAppear { dim = true }
+            Spacer(minLength: 0)
             if preview {
-                Button("结束预览",systemImage:"xmark.circle.fill",action:end)
-                    .labelStyle(.iconOnly).foregroundStyle(.secondary).buttonStyle(.plain)
+                Button(action: end) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("结束动画预览")
+                .contentShape(Rectangle()).zIndex(2)
             }
-        }.padding(.leading,4).frame(maxWidth:.infinity, alignment:.leading)
+        }.padding(.leading,4).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
     }
 }

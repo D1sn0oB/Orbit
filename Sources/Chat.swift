@@ -104,7 +104,7 @@ struct Chat: View {
               if bot.animating {
                 WorkLine(bot: bot, preview: !bot.isRunning, end: stopMotion)
                     .padding(.horizontal, 16)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
               }
               HStack(spacing: 10) {
                 TextField("向\(bot.name)提问", text: $draft, axis: .vertical)

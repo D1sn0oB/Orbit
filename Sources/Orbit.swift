@@ -86,10 +86,7 @@ struct Home: View {
                 ActivityPortrait(bot: bot, size: 32, active: bot.animating)
                     .overlay(alignment: .bottomTrailing) {
                         if bot.pinned {
-                            ZStack {
-                                Circle().fill(Color(red: 1, green: 0.596, blue: 0)).frame(width: 15, height: 15)
-                                Image(systemName: "star.fill").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
-                            }.offset(x: 3, y: 3)
+                            PinBadge(size: 19).offset(x: 4, y: 4).zIndex(2)
                         }
                     }
                 Text(bot.name)
@@ -98,9 +95,10 @@ struct Home: View {
                     Circle().fill(.blue).frame(width: 8, height: 8).accessibilityLabel("未读")
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 1)
             .contentShape(Rectangle())
         }
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .contextMenu {
             Button(bot.unread ? "标为已读" : "标为未读", systemImage: "bubble.left") { setUnread(bot) }
             Button(bot.pinned ? "取消置顶" : "置顶", systemImage: bot.pinned ? "pin.slash" : "pin") { togglePinned(bot) }
@@ -164,7 +162,7 @@ struct Home: View {
                 }
             }
             .environment(\.defaultMinListRowHeight, 1)
-            .listSectionSpacing(6)
+            .listSectionSpacing(2)
             .navigationSplitViewColumnWidth(min: 225, ideal: 320, max: 390)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -310,9 +308,17 @@ private struct BotContextPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 11) {
-                Face(bot: bot, size: 38)
+                ZStack(alignment: .bottomTrailing) {
+                    Face(bot: bot, size: 58)
+                    if bot.pinned { PinBadge(size: 20).offset(x: 2, y: 2).zIndex(2) }
+                }
                 Text(bot.name).font(.headline)
                 Spacer(minLength: 0)
+            }
+            if bot.pinned {
+                Label("已置顶", systemImage: "pin.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.88, green: 0.48, blue: 0.08))
             }
             Divider()
             Text(excerpt ?? (bot.showsDemoConversation ? "你更想让我先研究哪个方向？" : "新会话，尚无消息"))
@@ -352,5 +358,18 @@ private struct GroupNameSheet: View {
                 }
             }
         }
+    }
+}
+
+struct PinBadge: View {
+    var size: CGFloat = 19
+    var body: some View {
+        Image(systemName: "star.fill")
+            .font(.system(size: size * 0.53, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color(red: 1, green: 0.596, blue: 0), in: Circle())
+            .overlay(Circle().stroke(.background, lineWidth: 1.5))
+            .accessibilityLabel("已置顶")
     }
 }

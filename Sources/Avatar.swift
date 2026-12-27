@@ -31,7 +31,9 @@ struct Bot: Identifiable {
     var previewMotion = false
     var animating: Bool { isRunning || previewMotion }
     var isRunning: Bool { !activeJobs.isEmpty }
-    var color: Color { palette[min(max(tint, 0), palette.count - 1)] }
+    var color: Color {
+        mark == 13 ? Color(red: 0.42, green: 0.48, blue: 0.96) : palette[min(max(tint, 0), palette.count - 1)]
+    }
 }
 
 private let avatarSampleCount = PortraitSamples.count
@@ -51,13 +53,24 @@ struct AvatarVector: VectorArithmetic {
 }
 
 struct AvatarShape: Shape {
+    var mark: Int
+    var front: Bool
     var contour: AvatarVector
     var animatableData: AvatarVector {
         get { contour }
         set { contour = newValue }
     }
     init(mark: Int, front: Bool = false) {
-        contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
+        self.mark = mark
+        self.front = front
+        if mark == 13 && !front {
+            contour = AvatarVector(values: (0..<avatarSampleCount).map { i in
+                let a = Double(i) / Double(avatarSampleCount) * .pi * 2 - .pi / 2
+                return 0.22 + 0.70 * pow(abs(cos(3 * a)), 8)
+            })
+        } else {
+            contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
+        }
     }
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) * 0.5
@@ -79,37 +92,20 @@ struct AvatarShape: Shape {
             path.addQuadCurve(to: midpoint(current, next), control: current)
         }
         path.closeSubpath()
+        if mark == 13 && !front {
+            for gap in PortraitSamples.gaps[0] {
+                guard gap.count >= 6 else { continue }
+                path.move(to: CGPoint(x: center.x + gap[0] * scale / 10000, y: center.y + gap[1] * scale / 10000))
+                for i in stride(from: 2, to: gap.count, by: 2) {
+                    path.addLine(to: CGPoint(x: center.x + gap[i] * scale / 10000, y: center.y + gap[i+1] * scale / 10000))
+                }
+                path.closeSubpath()
+            }
+        }
         return path
     }
 }
 
-
-// The center of the editor uses a separately sampled front pose.
-private struct FlakeMask: Shape {
-    var front: Bool
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        if front {
-            let rows = PortraitSamples.frontCuts
-            let k = rect.width / 184
-            for i in stride(from: 0, to: rows.count, by: 3) {
-                let y = rect.midY + CGFloat(rows[i] - 96) * k
-                let x = rect.midX + CGFloat(rows[i+1] - 96) * k
-                p.addRect(CGRect(x: x, y: y, width: CGFloat(rows[i+2] - rows[i+1]) * k, height: k))
-            }
-            return p
-        }
-        for gap in PortraitSamples.gaps[0] {
-            for i in stride(from: 0, to: gap.count - 1, by: 2) {
-                let v = CGPoint(x: rect.midX + CGFloat(gap[i]) * rect.width / 2,
-                                y: rect.midY + CGFloat(gap[i+1]) * rect.height / 2)
-                if i == 0 { p.move(to: v) } else { p.addLine(to: v) }
-            }
-            p.closeSubpath()
-        }
-        return p
-    }
-}
 
 private struct Eyelid: Shape {
     var smile: CGFloat
@@ -144,30 +140,29 @@ struct Face: View {
         let e = eyeData
         let width = CGFloat(e[index+2]) * size / 2
         let height = width + (CGFloat(e[index+3]) * size / 2 - width) * eyeOpenness
+        let centerX = CGFloat(e[index]) * size / 2 * (smile > 0.01 ? 1.42 : 1)
         return Eyelid(smile: smile)
             .stroke(Color.white, style: StrokeStyle(lineWidth: width, lineCap: .round))
             .frame(width: width, height: height)
             .rotationEffect(.degrees(e[index+4]))
-            .offset(x: CGFloat(e[index]) * size / 2, y: CGFloat(e[index+1]) * size / 2)
+            .offset(x: centerX, y: CGFloat(e[index+1]) * size / 2)
     }
     var body: some View {
         ZStack {
             AvatarShape(mark: bot.mark, front: front)
-                .fill(bot.color)
+                .fill(bot.color, style: FillStyle(eoFill: bot.mark == 13 && !front))
                 .overlay {
                     if scheme == .dark && bot.tint == 0 {
                         AvatarShape(mark: bot.mark, front: front).stroke(.white.opacity(0.45),lineWidth: 1)
                     }
                 }
-            FlakeMask(front: front).fill(Color.black)
-                .opacity(bot.mark == 13 ? 1 : 0).blendMode(.destinationOut)
             eye(0)
             eye(5)
         }
         .frame(width: size, height: size)
         .compositingGroup()
         .animation(reduceMotion ? nil : .spring(response: 0.31, dampingFraction: 0.86), value: bot.mark)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.21), value: bot.tint)
+        .animation(reduceMotion || bot.mark == 13 ? nil : .easeInOut(duration: 0.21), value: bot.tint)
         .accessibilityHidden(true)
     }
 }

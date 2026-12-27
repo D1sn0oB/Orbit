@@ -27,11 +27,18 @@ struct PanelView: View {
                     }.onAppear { focus = true }
                 case .info:
                     VStack(spacing: 20) {
-                        ActivityPortrait(bot: bot, size: 74, active: showMotion)
+                        ZStack(alignment: .bottomTrailing) {
+                            ActivityPortrait(bot: bot, size: 96, active: showMotion)
+                            if bot.pinned { PinBadge(size: 27).offset(x: 3, y: 3) }
+                        }.padding(.bottom, 4)
                         Text(bot.name).font(.title.bold())
                         Text("演示成员 · 本机临时会话").foregroundStyle(.secondary)
                         Button(showMotion ? "停止预览" : "预览运行动画") { showMotion.toggle() }
                             .buttonStyle(.glass)
+                        if bot.pinned {
+                            Label("已置顶", systemImage: "pin.fill").font(.footnote.weight(.medium))
+                                .foregroundStyle(Color(red: 0.88, green: 0.48, blue: 0.08))
+                        }
                         Text("仅预览头像动作，不调用模型。").font(.caption).foregroundStyle(.secondary)
                         Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced())
                     }
@@ -48,8 +55,15 @@ struct PanelView: View {
         HStack(spacing: 8) {
             ForEach(range, id: \.self) { i in
                 Button {
-                    draft.mark = i
-                    motion += 1
+                    let crossingSnowflake = (draft.mark == 13) != (i == 13)
+                    if crossingSnowflake {
+                        var transaction = Transaction(animation: nil)
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { draft.mark = i }
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { draft.mark = i }
+                    }
+                    if !crossingSnowflake { motion += 1 }
                 } label: {
                     Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 41)
                         .overlay {
@@ -82,6 +96,7 @@ struct PanelView: View {
             VStack(spacing: 18) {
                 PortraitPreview(bot: draft, trigger: motion)
                     .padding(.top, 6)
+                if draft.mark == 13 { Color.clear.frame(height: 48).accessibilityHidden(true) }
                 TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Color(red: 0.76, green: 0.76, blue: 0.77)))
@@ -98,10 +113,15 @@ struct PanelView: View {
                     avatarRow(5..<10)
                     avatarRow(10..<14)
                 }.padding(.vertical, 7)
-                VStack(spacing: 1) {
-                    swatches(0..<6)
-                    swatches(6..<11)
-                }.padding(.bottom, 13)
+                if draft.mark != 13 {
+                    VStack(spacing: 1) {
+                        swatches(0..<6)
+                        swatches(6..<11)
+                    }.padding(.bottom, 13)
+                } else {
+                    AvatarShape(mark: 13).fill(draft.color, style: FillStyle(eoFill: true))
+                        .frame(width: 42, height: 42).frame(height: 58).padding(.bottom, 13).accessibilityLabel("雪花图案")
+                }
                 Button { var b = draft; b.name = clean; add(b) } label: {
                     Text("创建")
                         .font(.headline.weight(.semibold))
