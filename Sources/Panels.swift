@@ -29,7 +29,7 @@ struct PanelView: View {
                     VStack(spacing: 20) {
                         ZStack(alignment: .bottomTrailing) {
                             ActivityPortrait(bot: bot, size: 96, active: showMotion)
-                            if bot.pinned { PinBadge(size: 27).offset(x: 3, y: 3) }
+                            if bot.pinned { PinBadge(size: 24).offset(x: 2, y: 2) }
                         }.padding(.bottom, 4)
                         Text(bot.name).font(.title.bold())
                         Text("演示成员 · 本机临时会话").foregroundStyle(.secondary)

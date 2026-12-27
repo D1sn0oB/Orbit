@@ -86,7 +86,7 @@ struct Home: View {
                 ActivityPortrait(bot: bot, size: 32, active: bot.animating)
                     .overlay(alignment: .bottomTrailing) {
                         if bot.pinned {
-                            PinBadge(size: 19).offset(x: 4, y: 4).zIndex(2)
+                            PinBadge(size: 15).offset(x: 3, y: 3).zIndex(2)
                         }
                     }
                 Text(bot.name)
@@ -310,15 +310,10 @@ private struct BotContextPreview: View {
             HStack(spacing: 11) {
                 ZStack(alignment: .bottomTrailing) {
                     Face(bot: bot, size: 58)
-                    if bot.pinned { PinBadge(size: 20).offset(x: 2, y: 2).zIndex(2) }
+                    if bot.pinned { PinBadge(size: 18).offset(x: 2, y: 2).zIndex(2) }
                 }
                 Text(bot.name).font(.headline)
                 Spacer(minLength: 0)
-            }
-            if bot.pinned {
-                Label("已置顶", systemImage: "pin.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.88, green: 0.48, blue: 0.08))
             }
             Divider()
             Text(excerpt ?? (bot.showsDemoConversation ? "你更想让我先研究哪个方向？" : "新会话，尚无消息"))
@@ -369,7 +364,6 @@ struct PinBadge: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Color(red: 1, green: 0.596, blue: 0), in: Circle())
-            .overlay(Circle().stroke(.background, lineWidth: 1.5))
             .accessibilityLabel("已置顶")
     }
 }
