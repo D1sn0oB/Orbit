@@ -15,6 +15,7 @@ struct Home: View {
     @State private var loaded = false
     @State private var storageWarning: String?
     @State private var manageGroups = false
+    @State private var modelTarget: Bot?
     @State private var sortSidebar = false
     private var bots: [Bot] {
         get { workspace.bots }
@@ -131,6 +132,7 @@ struct Home: View {
         .contextMenu {
             Button(bot.unread ? "标为已读" : "标为未读", systemImage: "bubble.left") { setUnread(bot) }
             Button(bot.pinned ? "取消置顶" : "置顶", systemImage: bot.pinned ? "pin.slash" : "pin") { togglePinned(bot) }
+            Button("API 配置", systemImage: "key") { modelTarget = bot }.disabled(bot.isRunning)
             Button("移动到分组", systemImage: "folder") { groupTarget = bot }
             ShareLink(item: "Orbit Bot 模板\n名称：\(bot.name)\n头像样式：\(bot.mark)\n主题色：\(bot.tint)") {
                 Label("分享为模板…", systemImage: "square.and.arrow.up")
@@ -249,10 +251,46 @@ struct Home: View {
         guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
         bots[i].previewMotion.toggle()
     }
+    private func beginModel(_ id: UUID, text: String) throws -> ModelRun {
+        guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
+              let config = workspace.bots[i].modelConfiguration else { throw ModelIssue("请先配置此 Bot 的 API。") }
+        guard !workspace.bots[i].isRunning else { throw ModelIssue("此 Bot 正在回复。") }
+        var usage = workspace.bots[i].usage?.today ?? ModelUsage()
+        guard usage.calls < config.dailyCalls else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
+        guard let key = try ModelKeychain.read(id) else { throw ModelIssue("钥匙串里没有此 Bot 的 Key，请重新配置。") }
+        guard let storageURL else { throw ModelIssue("工作区不可写，无法保存对话和用量，未发送请求。") }
+        var staged = workspace
+        let job = UUID()
+        usage.calls += 1; usage.unreported += 1
+        let history = staged.bots[i].modelHistory + [ModelMessage(role: "user", content: text)]
+        staged.bots[i].aiHistory = history
+        staged.bots[i].usage = usage
+        staged.bots[i].activeJobs.insert(job)
+        staged.bots[i].progressText = "等待模型回复"
+        do { try OrbitDisk.save(staged, to: storageURL) }
+        catch { throw ModelIssue("无法保存本机用量，未发送请求。") }
+        workspace = staged
+        return ModelRun(config: config, key: key, messages: Array(history.suffix(31)), job: job)
+    }
+
+    private func finishModel(_ id: UUID, job: UUID, reply: String, tokens: Int?) {
+        guard let i = workspace.bots.firstIndex(where: { $0.id == id }), workspace.bots[i].activeJobs.contains(job) else { return }
+        workspace.bots[i].activeJobs.remove(job)
+        workspace.bots[i].progressText = ""
+        if !reply.isEmpty { workspace.bots[i].aiHistory?.append(ModelMessage(role: "assistant", content: reply)) }
+        if let tokens, tokens >= 0, var usage = workspace.bots[i].usage, Calendar.current.isDateInToday(usage.day) {
+            usage.reportedTokens += min(tokens, 10_000_000)
+            usage.unreported = max(0, usage.unreported - 1)
+            workspace.bots[i].usage = usage
+        }
+    }
+
     private func conversation(_ bot: Bot) -> some View {
         Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
-             preview: { _ in }, stopMotion: { stopMotion(bot.id) },
+             stopMotion: { stopMotion(bot.id) }, configure: { modelTarget = bot },
+             begin: { try beginModel(bot.id, text: $0) },
+             finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2) },
              lines: Binding(get: { workspace.messages[bot.id] ?? [] }, set: { workspace.messages[bot.id] = $0 }))
             .opacity(bot.id == current.id ? 1 : 0)
             .allowsHitTesting(bot.id == current.id)
@@ -280,6 +318,7 @@ struct Home: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("更多", systemImage: "ellipsis") {
                             Button("查看资料", systemImage: "person.crop.circle") { panel = .info }
+                            Button("API 配置", systemImage: "key") { modelTarget = current }.disabled(current.isRunning)
                             if !current.isRunning {
                                 Button(current.previewMotion ? "结束动画预览" : "预览运行动画", systemImage: current.previewMotion ? "stop.circle" : "play.circle") {
                                     toggleMotion(current.id)
@@ -352,6 +391,7 @@ struct Home: View {
                 if let id = deleteTarget {
                     threadTarget = nil
                     workspace.messages[id] = nil
+                    try? ModelKeychain.remove(id)
                     bots.removeAll { $0.id == id }
                     if selected == id { selected = visibleBots.first?.id }
                 }
@@ -363,6 +403,11 @@ struct Home: View {
         }
         .sheet(item: $groupTarget) { bot in
             QuickGroupMove(bot: bot, bots: $workspace.bots, groups: $workspace.groups).presentationSizing(.form)
+        }
+        .sheet(item: $modelTarget) { bot in
+            ModelSettings(bot: bot) { config in
+                if let i = bots.firstIndex(where: { $0.id == bot.id }) { bots[i].modelConfiguration = config }
+            }
         }
         .sheet(item: $panel) { item in
             PanelView(

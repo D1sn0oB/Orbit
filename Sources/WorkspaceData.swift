@@ -10,6 +10,9 @@ struct Bot: Identifiable, Codable, Equatable {
     var groupID: UUID? = nil
     var hidden = false
     var unread = false
+    var modelConfiguration: ModelConfiguration? = nil
+    var usage: ModelUsage? = nil
+    var aiHistory: [ModelMessage]? = nil
     var activeJobs: Set<UUID> = []
     var progressText = ""
     var previewMotion = false
@@ -17,7 +20,7 @@ struct Bot: Identifiable, Codable, Equatable {
     var isRunning: Bool { !activeJobs.isEmpty }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, mark, tint, pinned, showsDemoConversation, groupID, hidden, unread
+        case id, name, mark, tint, pinned, showsDemoConversation, groupID, hidden, unread, modelConfiguration, usage, aiHistory
     }
 }
 
@@ -48,9 +51,8 @@ struct OrbitSnapshot: Codable, Equatable {
     var selected: UUID? = nil
 
     static func starter() -> Self {
-        let bots = [Bot(name: "云朵", mark: 0, tint: 0, pinned: true),
-                    Bot(name: "小禾", mark: 2, tint: 8), Bot(name: "小禾", mark: 7, tint: 0)]
-        return Self(bots: bots, selected: bots[1].id)
+        let orbiter = Bot(name: "Orbiter", mark: 0, tint: 0, pinned: true, showsDemoConversation: false)
+        return Self(bots: [orbiter], selected: orbiter.id)
     }
 }
 
@@ -84,4 +86,47 @@ enum OrbitSidebarOrder {
         for (index, item) in zip(slots, ordered) { items[index] = item }
         return true
     }
+}
+
+struct ModelConfiguration: Codable, Equatable {
+    var baseURL = "https://api.openai.com/v1"
+    var model = ""
+    var maxOutput = 1024
+    var dailyCalls = 20
+    var validURL: Bool {
+        guard let u = URLComponents(string: baseURL), u.scheme?.lowercased() == "https",
+              let host = u.host, !host.isEmpty, u.user == nil, u.password == nil,
+              u.query == nil, u.fragment == nil else { return false }
+        return true
+    }
+}
+
+struct ModelMessage: Codable, Equatable {
+    let role: String
+    let content: String
+}
+
+struct ModelUsage: Codable, Equatable {
+    var day = Calendar.current.startOfDay(for: Date())
+    var calls = 0
+    var reportedTokens = 0
+    var unreported = 0
+    var today: Self { Calendar.current.isDateInToday(day) ? self : Self() }
+}
+
+extension Bot {
+    var modelHistory: [ModelMessage] { aiHistory ?? [] }
+}
+
+struct ModelRun {
+    let config: ModelConfiguration
+    let key: String
+    let messages: [ModelMessage]
+    let job: UUID
+}
+
+struct ModelIssue: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
 }

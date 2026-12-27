@@ -7,8 +7,13 @@ struct Chat: View {
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
-    let preview: (String) -> Void
     let stopMotion: () -> Void
+    let configure: () -> Void
+    let begin: (String) throws -> ModelRun
+    let finish: (UUID, String, Int?) -> Void
+    @State private var request: Task<Void, Never>?
+    @State private var incoming = ""
+    @State private var feedback = ""
     @State private var draft = ""
     @Binding var lines: [String]
     @State private var choices = true
@@ -28,12 +33,38 @@ struct Chat: View {
             .frame(maxWidth:760,alignment:mine ? .trailing : .leading)
             .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
     }
-    func send(_ text:String) {
-        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
-        preview(text)
-        withAnimation(.spring(response:0.38,dampingFraction:0.82)) { lines.append(text); draft = ""; choices = false }
+    func send(_ text: String) {
+        guard request == nil, !bot.isRunning else { return }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard bot.modelConfiguration != nil else { configure(); return }
+        do {
+            let run = try begin(text)
+            draft = ""; choices = false; incoming = ""; feedback = ""
+            request = Task { @MainActor in
+                var usage: Int? = nil
+                do {
+                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages) { delta in
+                        incoming += delta
+                    }
+                    if Task.isCancelled { feedback = "已停止生成。" }
+                } catch {
+                    feedback = Task.isCancelled ? "已停止生成。" : error.localizedDescription
+                }
+                finish(run.job, incoming, usage)
+                incoming = ""; request = nil
+            }
+        } catch { feedback = error.localizedDescription }
     }
-    var sample: Bool { bot.showsDemoConversation && !peers.isEmpty }
+    var sample: Bool { bot.modelConfiguration == nil && bot.showsDemoConversation && !peers.isEmpty }
+    @ViewBuilder private var liveMessages: some View {
+        ForEach(bot.modelHistory.indices, id: \.self) { index in
+            let message = bot.modelHistory[index]
+            bubble(message.content, mine: message.role == "user")
+        }
+        if !incoming.isEmpty { bubble(incoming) }
+        if !feedback.isEmpty { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
+    }
     var participantNames: String {
         var seen = Set<String>()
         var labels: [String] = []
@@ -51,13 +82,13 @@ struct Chat: View {
     var summary: String { "我和\(participantNames)聊过了。我们建议先定下方向，再决定如何分工。" }
     var searchableMessages: [String] {
         let initial = sample ? options + ["你们几个一起讨论一下，下一步做什么？", summary] : []
-        return initial + lines
+        return initial + lines + bot.modelHistory.map(\.content)
     }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment:.leading,spacing:17) {
-                    Text(bot.showsDemoConversation ? "界面样例 · 未连接 API" : "新会话 · 未连接 API").font(.caption).foregroundStyle(.tertiary).frame(maxWidth:.infinity)
+                    Text(bot.modelConfiguration?.model ?? (bot.showsDemoConversation ? "界面样例 · 未连接 API" : "未配置 API")).font(.caption).foregroundStyle(.tertiary).frame(maxWidth:.infinity)
                     if sample {
                         bubble("你们几个一起讨论一下，下一步做什么？",mine:true)
                         bubble("好的，我现在就去问问 \(participantNames)，看看他们的建议。")
@@ -97,20 +128,25 @@ struct Chat: View {
                             .shadow(color:.black.opacity(0.055),radius:18,x:0,y:7)
                             .transition(.asymmetric(insertion:.scale(scale:0.97,anchor:.top).combined(with:.opacity),removal:.scale(scale:0.98,anchor:.top).combined(with:.opacity)))
                         }
-                    } else if lines.isEmpty {
+                    } else if lines.isEmpty && bot.modelHistory.isEmpty {
                         ContentUnavailableView {
                             Face(bot:bot,size:54)
                             Text("和 \(bot.name) 开始聊天")
                         } description: {
-                            Text("仅本机预览，未接入模型。")
+                            Text(bot.modelConfiguration == nil ? "配置自己的 OpenAI 兼容 API 后即可对话。" : "发送一条消息开始对话。")
+                        } actions: {
+                            if bot.modelConfiguration == nil { Button("配置 API", action: configure).buttonStyle(.glass) }
                         }.frame(maxWidth:.infinity,minHeight:300)
                     }
                     ForEach(lines.indices,id:\.self) { i in
                         bubble(lines[i],mine:true).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    liveMessages
                     Color.clear.frame(height:1).id("end")
                 }.padding(.horizontal,22).padding(.vertical,18)
             }.scrollDismissesKeyboard(.interactively)
+            .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: incoming.isEmpty) { _, empty in if isSelected && !empty { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
         }
         .safeAreaInset(edge: .bottom) {
@@ -129,22 +165,23 @@ struct Chat: View {
                     .padding(.vertical, 14)
                     .background(Color(uiColor: .systemBackground).opacity(0.92), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-                Button { send(draft) } label: {
-                    Image(systemName: "arrow.up")
+                Button { if bot.isRunning { request?.cancel() } else { send(draft) } } label: {
+                    Image(systemName: bot.isRunning ? "stop.fill" : "arrow.up")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
-                        .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.themeColor, in: Circle())
+                        .background(!bot.isRunning && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.themeColor, in: Circle())
                 }
                 .buttonStyle(SolidButtonStyle())
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("发送")
+                .disabled(!bot.isRunning && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(bot.isRunning ? "停止生成" : "发送")
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
             }.animation(.easeInOut(duration: 0.22), value: bot.animating)
             }
         }
+        .onDisappear { request?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in
             if event.object as? UUID == bot.id { typing = false; panel = nil; query = ""; searching = true }
         }

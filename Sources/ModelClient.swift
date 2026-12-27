@@ -1,0 +1,272 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum ModelClient {
+    enum Failure: LocalizedError, Equatable {
+        case invalidBaseURL, invalidKey, invalidChat, encoding, redirect, authorization
+        case endpoint, rateLimited, serviceUnavailable, rejected, connection, timedOut
+        case invalidResponse, invalidStream, interruptedStream, providerError
+        case streamingUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidBaseURL: return "Enter a valid HTTPS base URL without credentials, a query, or a fragment."
+            case .invalidKey: return "Enter a valid API key."
+            case .invalidChat: return "Choose a model and set a positive output token limit."
+            case .encoding: return "The chat request could not be prepared."
+            case .redirect: return "The service redirected the request. Use its final HTTPS base URL."
+            case .authorization: return "The service did not authorize the request. Check the API key and permissions."
+            case .endpoint: return "The endpoint or model was not found. Check the base URL and model."
+            case .rateLimited: return "The service rate limit was reached. Try again later."
+            case .serviceUnavailable: return "The model service is temporarily unavailable."
+            case .rejected: return "The service rejected the request. Check the model and provider settings."
+            case .connection: return "Could not connect securely to the model service."
+            case .timedOut: return "The connection to the model service timed out."
+            case .invalidResponse: return "The service did not return the expected response."
+            case .invalidStream: return "The service returned an invalid chat stream."
+            case .interruptedStream: return "The chat stream ended before completion."
+            case .providerError: return "The service reported an error during streaming."
+            case .streamingUnavailable: return "Streaming is not available on this platform."
+            }
+        }
+    }
+
+    static func models(config: ModelConfiguration, key: String) async throws -> [String] {
+        do {
+            try Task.checkCancellation()
+            var request = try request(config: config, key: key, route: "/models")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let session = makeSession()
+            defer { session.invalidateAndCancel() }
+            let (data, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+            try validate(response)
+            guard let page = try? JSONDecoder().decode(ModelList.self, from: data) else {
+                throw Failure.invalidResponse
+            }
+            var seen = Set<String>()
+            return page.data.map(\.id).filter { !$0.isEmpty && seen.insert($0).inserted }
+        } catch {
+            throw safeError(error)
+        }
+    }
+
+    static func stream(
+        config: ModelConfiguration, key: String, messages: [ModelMessage],
+        onText: @MainActor (String) -> Void
+    ) async throws -> Int? {
+        try await stream(config: config, key: key, messages: messages, includeUsage: false, onText: onText)
+    }
+
+    /// Enable includeUsage only for providers that accept OpenAI stream_options. Never retries a POST.
+    static func stream(
+        config: ModelConfiguration, key: String, messages: [ModelMessage], includeUsage: Bool,
+        onText: @MainActor (String) -> Void
+    ) async throws -> Int? {
+        #if canImport(Darwin)
+        do {
+            try Task.checkCancellation()
+            guard !config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  config.maxOutput > 0 else { throw Failure.invalidChat }
+            var request = try request(config: config, key: key, route: "/chat/completions")
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            let body = ChatRequest(model: config.model, messages: messages, max_tokens: config.maxOutput,
+                                   stream_options: includeUsage ? .init() : nil)
+            guard let encoded = try? JSONEncoder().encode(body) else { throw Failure.encoding }
+            request.httpBody = encoded
+
+            let session = makeSession()
+            defer { session.invalidateAndCancel() }
+            let (bytes, response) = try await session.bytes(for: request)
+            try Task.checkCancellation()
+            try validate(response)
+            guard response.mimeType?.lowercased() == "text/event-stream" else {
+                throw Failure.invalidStream
+            }
+            return try await consumeSSE(bytes, onText: onText)
+        } catch {
+            throw safeError(error)
+        }
+        #else
+        try Task.checkCancellation()
+        throw Failure.streamingUnavailable
+        #endif
+    }
+
+    private static func request(config: ModelConfiguration, key: String, route: String) throws -> URLRequest {
+        let base = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: base),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else {
+            throw Failure.invalidBaseURL
+        }
+        while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
+        parts.percentEncodedPath += route
+        guard let url = parts.url else { throw Failure.invalidBaseURL }
+
+        let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, token.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
+            throw Failure.invalidKey
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private static func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private static func validate(_ response: URLResponse) throws {
+        guard let response = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+        switch response.statusCode {
+        case 200..<300: return
+        case 300..<400: throw Failure.redirect
+        case 401, 403: throw Failure.authorization
+        case 404: throw Failure.endpoint
+        case 429: throw Failure.rateLimited
+        case 500..<600: throw Failure.serviceUnavailable
+        default: throw Failure.rejected
+        }
+    }
+
+    private static func safeError(_ error: Error) -> Error {
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return CancellationError()
+        }
+        if let failure = error as? Failure { return failure }
+        if (error as? URLError)?.code == .timedOut { return Failure.timedOut }
+        return Failure.connection
+    }
+
+    private struct ModelList: Decodable {
+        struct Entry: Decodable { let id: String }
+        let data: [Entry]
+    }
+
+    private struct ChatRequest: Encodable {
+        struct StreamOptions: Encodable { let include_usage = true }
+        let model: String
+        let messages: [ModelMessage]
+        let max_tokens: Int
+        let stream = true
+        let stream_options: StreamOptions?
+    }
+
+    private struct Chunk: Decodable {
+        struct Choice: Decodable {
+            struct Delta: Decodable { let content: String? }
+            let index: Int?
+            let delta: Delta?
+        }
+        struct Usage: Decodable { let total_tokens: Int? }
+        struct ErrorMarker: Decodable { init(from decoder: Decoder) throws {} }
+        let choices: [Choice]?
+        let usage: Usage?
+        let error: ErrorMarker?
+    }
+
+    // Byte-level framing preserves empty lines, CR/LF/CRLF, and UTF-8 split across network reads.
+    private struct SSEFramer {
+        struct Event { let data: Data; let isError: Bool }
+        private static let limit = 1_048_576
+        private var line: [UInt8] = []
+        private var data = Data()
+        private var hasData = false
+        private var isError = false
+        private var firstLine = true
+        private var afterCR = false
+
+        mutating func push(_ byte: UInt8) throws -> Event? {
+            if afterCR {
+                afterCR = false
+                if byte == 10 { return nil }
+            }
+            if byte == 13 || byte == 10 {
+                afterCR = byte == 13
+                return try finishLine()
+            }
+            guard line.count < Self.limit else { throw Failure.invalidStream }
+            line.append(byte)
+            return nil
+        }
+
+        private mutating func finishLine() throws -> Event? {
+            var field = line[...]
+            line.removeAll(keepingCapacity: true)
+            if firstLine {
+                firstLine = false
+                if field.starts(with: [0xEF, 0xBB, 0xBF]) { field = field.dropFirst(3) }
+            }
+            if field.isEmpty {
+                let event = hasData ? Event(data: data, isError: isError) : nil
+                data = Data()
+                hasData = false
+                isError = false
+                return event
+            }
+            let colon = field.firstIndex(of: 58) ?? field.endIndex
+            var value = colon == field.endIndex ? field[field.endIndex...] : field[field.index(after: colon)...]
+            if value.first == 32 { value = value.dropFirst() }
+            switch field[..<colon] {
+            case let name where name.elementsEqual("data".utf8):
+                let separator = hasData ? 1 : 0
+                guard data.count + separator + value.count <= Self.limit else { throw Failure.invalidStream }
+                if hasData { data.append(10) }
+                data.append(contentsOf: value)
+                hasData = true
+            case let name where name.elementsEqual("event".utf8):
+                isError = value.elementsEqual("error".utf8)
+            default: break // comments, id, retry, and extensions
+            }
+            return nil
+        }
+    }
+
+    // Kept separate from URLSession so framing, decoding and cancellation can be checked offline.
+    static func consumeSSE<Bytes: AsyncSequence>(
+        _ bytes: Bytes, onText: @MainActor (String) -> Void
+    ) async throws -> Int? where Bytes.Element == UInt8 {
+        var framer = SSEFramer()
+        var total: Int?
+        let decoder = JSONDecoder()
+        try Task.checkCancellation()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard let event = try framer.push(byte) else { continue }
+            if event.isError { throw Failure.providerError }
+            let payload = String(decoding: event.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if payload == "[DONE]" { return total }
+            if payload.isEmpty { continue }
+            guard let chunk = try? decoder.decode(Chunk.self, from: event.data) else { throw Failure.invalidStream }
+            if chunk.error != nil { throw Failure.providerError }
+            if let count = chunk.usage?.total_tokens, count >= 0 { total = count }
+            if let text = chunk.choices?.first(where: { ($0.index ?? 0) == 0 })?.delta?.content,
+               !text.isEmpty {
+                try await MainActor.run {
+                    try Task.checkCancellation()
+                    onText(text)
+                }
+            }
+        }
+        try Task.checkCancellation()
+        throw Failure.interruptedStream
+    }
+}

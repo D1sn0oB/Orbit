@@ -1,0 +1,104 @@
+import SwiftUI
+
+struct ModelSettings: View {
+    let bot: Bot
+    let save: (ModelConfiguration) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var config: ModelConfiguration
+    @State private var key = ""
+    @State private var hasKey = false
+    @State private var savedHost = ""
+    @State private var note = ""
+    @State private var models: [String] = []
+    @State private var task: Task<Void, Never>?
+    init(bot: Bot, save: @escaping (ModelConfiguration) -> Void) {
+        self.bot = bot; self.save = save
+        _config = State(initialValue: bot.modelConfiguration ?? .init())
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("\(bot.name) · 独立 API") {
+                    TextField("HTTPS API 地址（例如 https://api.openai.com/v1）", text: $config.baseURL)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField(hasKey ? "已保存 Key，留空表示不更换" : "API Key", text: $key)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("模型 ID", text: $config.model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(task == nil ? "测试连接并检测模型" : "取消检测") { test() }
+                    if !models.isEmpty {
+                        Menu("可用模型 · \(models.count)") {
+                            ForEach(models.prefix(100), id: \.self) { model in Button(model) { config.model = model } }
+                        }
+                    }
+                    if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。") }
+                Section("本机用量和上限") {
+                    Stepper("每日最多 \(config.dailyCalls) 次请求", value: $config.dailyCalls, in: 1...500)
+                    Stepper("单次输出上限：\(config.maxOutput) Token", value: $config.maxOutput, in: 128...8192, step: 128)
+                    let usage = bot.usage?.today ?? .init()
+                    Text("今日已发起 \(usage.calls) 次，服务商已报告 \(usage.reportedTokens) Token")
+                    if usage.unreported > 0 { Text("\(usage.unreported) 次未报告 Token").foregroundStyle(.secondary) }
+                } footer: { Text("仅统计 Orbit 在本机发起的请求，不代表供应商余额或账单；中止或失败的已发出请求也计入上限。") }
+            }
+            .navigationTitle("API 配置")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", action: commit).disabled(task != nil) }
+            }
+        }.presentationSizing(.form)
+        .onAppear {
+            do { hasKey = try ModelKeychain.read(bot.id) != nil }
+            catch { note = error.localizedDescription }
+            savedHost = bot.modelConfiguration?.baseURL ?? ""
+        }
+        .onChange(of: config.baseURL) { _, _ in models = []; task?.cancel(); task = nil }
+        .onDisappear { task?.cancel() }
+    }
+
+    private func cleaned() -> ModelConfiguration {
+        var c = config
+        c.baseURL = c.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.model = c.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return c
+    }
+    private func credential(_ c: ModelConfiguration) throws -> String {
+        let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !candidate.isEmpty { return candidate }
+        if c.baseURL == savedHost, let existing = try ModelKeychain.read(bot.id) { return existing }
+        throw SettingsError(message: "请输入此 API 地址对应的 Key。")
+    }
+    private func commit() {
+        let c = cleaned()
+        guard c.validURL, !c.model.isEmpty else { note = "请填写有效的 HTTPS 地址和模型 ID。"; return }
+        do {
+            let secret = try credential(c)
+            if !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { try ModelKeychain.save(secret, id: bot.id) }
+            save(c); dismiss()
+        } catch { note = error.localizedDescription }
+    }
+    private func test() {
+        if let task { task.cancel(); self.task = nil; note = "已取消检测。"; return }
+        let c = cleaned()
+        guard c.validURL else { note = "请填写有效的 HTTPS 地址。"; return }
+        do {
+            let secret = try credential(c)
+            note = "正在检查模型列表…"; models = []
+            task = Task { @MainActor in
+                do {
+                    let detected = try await ModelClient.models(config: c, key: secret)
+                    guard !Task.isCancelled else { return }
+                    models = detected
+                    note = detected.isEmpty ? "连接成功，服务商没有返回模型。" : "连接成功，检测到 \(detected.count) 个模型。"
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    note = error.localizedDescription
+                }
+                task = nil
+            }
+        } catch { note = error.localizedDescription }
+    }
+    struct SettingsError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+}
