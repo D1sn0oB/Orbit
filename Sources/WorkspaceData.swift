@@ -105,6 +105,7 @@ struct ModelConfiguration: Codable, Equatable {
 struct ModelMessage: Codable, Equatable {
     let role: String
     let content: String
+    var sentAt: Date? = nil
 }
 
 struct ModelUsage: Codable, Equatable {

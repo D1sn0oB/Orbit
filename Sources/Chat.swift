@@ -73,6 +73,13 @@ struct Chat: View {
     @ViewBuilder private var liveMessages: some View {
         ForEach(bot.modelHistory.indices, id: \.self) { index in
             let message = bot.modelHistory[index]
+            if let date = message.sentAt,
+               ChatClock.needsSeparator(date, after: index > 0 ? bot.modelHistory[index - 1].sentAt : nil) {
+                Text(ChatClock.label(date))
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
+            }
             bubble(message.content, mine: message.role == "user")
         }
         if !incoming.isEmpty { bubble(incoming) }

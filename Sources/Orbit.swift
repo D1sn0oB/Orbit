@@ -262,7 +262,7 @@ struct Home: View {
         usage.calls += 1; usage.unreported += 1
         var history = staged.bots[i].modelHistory
         if let text {
-            history.append(ModelMessage(role: "user", content: text))
+            history.append(ModelMessage(role: "user", content: text, sentAt: Date()))
             staged.bots[i].aiHistory = history
         } else { staged.bots[i].welcomeAttempted = true }
         staged.bots[i].usage = usage
@@ -294,7 +294,7 @@ struct Home: View {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }), workspace.bots[i].activeJobs.contains(job) else { return }
         workspace.bots[i].activeJobs.remove(job)
         workspace.bots[i].progressText = ""
-        if !reply.isEmpty { workspace.bots[i].aiHistory = workspace.bots[i].modelHistory + [ModelMessage(role: "assistant", content: reply)] }
+        if !reply.isEmpty { workspace.bots[i].aiHistory = workspace.bots[i].modelHistory + [ModelMessage(role: "assistant", content: reply, sentAt: Date())] }
         if let tokens, tokens >= 0, var usage = workspace.bots[i].usage, Calendar.current.isDateInToday(usage.day) {
             usage.reportedTokens += min(tokens, 10_000_000)
             usage.unreported = max(0, usage.unreported - 1)

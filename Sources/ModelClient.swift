@@ -178,7 +178,7 @@ enum ModelClient {
     }
 
     static func chatRequest(config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool) -> ChatRequest {
-        var body = ChatRequest(model: config.model, messages: messages, max_tokens: config.maxOutput,
+        var body = ChatRequest(model: config.model, messages: messages.map { .init(role: $0.role, content: $0.content) }, max_tokens: config.maxOutput,
                                stream_options: includeUsage ? .init() : nil)
         #if !MODEL_CLIENT_STANDALONE
         if let choice = ModelCapabilities.selection(baseURL: config.baseURL, model: config.model,
@@ -203,11 +203,12 @@ enum ModelClient {
     }
 
     struct ChatRequest: Encodable {
+        struct WireMessage: Encodable { let role: String; let content: String }
         struct StreamOptions: Encodable { let include_usage = true }
         struct Thinking: Encodable { let type: String }
         struct Reasoning: Encodable { let effort: String }
         let model: String
-        let messages: [ModelMessage]
+        let messages: [WireMessage]
         var max_tokens: Int?
         var max_completion_tokens: Int? = nil
         let stream = true
