@@ -11,8 +11,9 @@ struct Chat: View {
     let configure: () -> Void
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
-    let begin: (String?) throws -> ModelRun
-    let finish: (UUID, String, Int?) -> Void
+    let begin: (String?, OrbitReactionEvent?) throws -> ModelRun
+    let finish: (UUID, String, Int?, Int?, String?) -> Void
+    let react: (Int, String?) -> Void
     @State private var request: Task<Void, Never>?
     @State private var incoming = ""
     @State private var feedback = ""
@@ -28,8 +29,8 @@ struct Chat: View {
         "深度调研与方案对比",
         "日程与任务规划"
     ]
-    func bubble(_ text: String, mine: Bool = false) -> some View {
-        Text(text).textSelection(.enabled).lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
+    func bubble(_ text: String, mine: Bool = false, selectable: Bool = true) -> some View {
+        Group { if selectable { Text(text).textSelection(.enabled) } else { Text(text) } }.lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
             .foregroundStyle(mine && bot.tint != 0 ? Color.white : Color.primary)
             .background(mine ? bot.themeColor.opacity(bot.tint == 0 ? 0.13 : 1) : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
             .frame(maxWidth:760,alignment:mine ? .trailing : .leading)
@@ -42,29 +43,37 @@ struct Chat: View {
         guard bot.modelConfiguration != nil else { configure(); return }
         start(text)
     }
-    private func start(_ text: String?) {
+    private func start(_ text: String?, reaction: OrbitReactionEvent? = nil) {
         do {
-            let run = try begin(text)
+            let run = try begin(text, reaction)
             if text != nil { draft = "" }
             choices = false; incoming = ""; feedback = ""
             request = Task { @MainActor in
                 var usage: Int? = nil
                 var reply = OrbitPublicReply()
+                var reactionHeader = OrbitReactionHeader()
+                var completed = false
                 do {
                     usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false) { delta in
-                        let part = reply.push(delta)
+                        let part = reply.push(run.reactionIndex == nil ? delta : reactionHeader.push(delta))
                         if let status = part.status { progress(run.job, status) }
                         if !part.text.isEmpty {
                             incoming += part.text
                         }
                     }
                     if Task.isCancelled { feedback = "已停止生成。" }
-                    else if incoming.isEmpty { feedback = "模型未返回正文。" }
+                    else { completed = true }
                 } catch {
                     feedback = Task.isCancelled ? "已停止生成。" : error.localizedDescription
                 }
+                if run.reactionIndex != nil {
+                    let tail = reply.push(reactionHeader.drain())
+                    incoming += tail.text
+                }
                 incoming += reply.drain()
-                finish(run.job, incoming, usage)
+                let emoji = completed ? reactionHeader.emoji : nil
+                if completed && incoming.isEmpty && emoji == nil { feedback = "模型未返回正文。" }
+                finish(run.job, incoming, usage, run.reactionIndex, emoji)
                 incoming = ""; request = nil
             }
         } catch { feedback = error.localizedDescription }
@@ -80,7 +89,15 @@ struct Chat: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
             }
-            bubble(message.content, mine: message.role == "user")
+            MessageReactionRow(message: message, botName: bot.name) { emoji in
+                let next = message.userReaction == emoji ? nil : emoji
+                react(index, next)
+                if let next, message.role == "assistant", bot.modelConfiguration != nil {
+                    if request == nil && !bot.isRunning {
+                        start(nil, reaction: OrbitReactionEvent(index: index, emoji: next, original: String(message.content.prefix(1800))))
+                    } else { feedback = "表情已贴上；Bot 正忙，本次不另发请求。" }
+                }
+            } label: { bubble(message.content, mine: message.role == "user", selectable: false) }
         }
         if !incoming.isEmpty { bubble(incoming) }
         if !feedback.isEmpty { Text(feedback).font(.footnote).foregroundStyle(.secondary) }

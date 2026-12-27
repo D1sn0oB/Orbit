@@ -36,6 +36,22 @@ import Foundation
         precondition(OrbitGroupRules.move([id], to: nil, bots: &snapshot.bots, groups: snapshot.groups))
         snapshot.groups.removeAll { $0.id == other.id }
         precondition(snapshot.messages[id] == ["保留消息"] && snapshot.bots.count == 17)
-        print("orbit workspace: limits, atomic rejection, moves, ordering, persistence and history passed")
+        var header = OrbitReactionHeader()
+        precondition(header.push("[[ORBIT_").isEmpty)
+        precondition(header.push("REACT]] 👍\n正文") == "正文" && header.emoji == "👍")
+        precondition(header.push("后续") == "后续")
+        var plain = OrbitReactionHeader()
+        precondition(plain.push("普通回复 👍") == "普通回复 👍" && plain.emoji == nil)
+        var solo = OrbitReactionHeader()
+        precondition(solo.push("[[ORBIT_REACT]] ❤️").isEmpty)
+        precondition(solo.drain().isEmpty && solo.emoji == "❤️")
+        var invalid = OrbitReactionHeader()
+        precondition(invalid.push("[[ORBIT_REACT]] invalid\n正文") == "正文" && invalid.emoji == nil)
+        let legacy = try JSONDecoder().decode(ModelMessage.self, from: Data(#"{"role":"user","content":"旧消息"}"#.utf8))
+        precondition(legacy.userReaction == nil && legacy.botReaction == nil)
+        let tagged = ModelMessage(role: "assistant", content: "正文", userReaction: "👍", botReaction: "❤️")
+        let roundTrip = try JSONDecoder().decode(ModelMessage.self, from: JSONEncoder().encode(tagged))
+        precondition(roundTrip == tagged)
+        print("orbit workspace and message reactions passed")
     }
 }

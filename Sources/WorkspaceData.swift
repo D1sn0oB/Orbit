@@ -106,6 +106,8 @@ struct ModelMessage: Codable, Equatable {
     let role: String
     let content: String
     var sentAt: Date? = nil
+    var userReaction: String? = nil
+    var botReaction: String? = nil
 }
 
 struct ModelUsage: Codable, Equatable {
@@ -125,6 +127,7 @@ struct ModelRun {
     let key: String
     let messages: [ModelMessage]
     let job: UUID
+    var reactionIndex: Int? = nil
 }
 
 struct ModelIssue: LocalizedError {
@@ -167,5 +170,43 @@ extension Bot {
         目前你只能读取此请求传给你的聊天上下文；没有联网搜索、设备文件、其他 Bot、后台任务或账单访问权限。不要声称你执行了这些动作。不要推测用户资料或额度。
         处理需要分析、计划、创作等非简单问题时，请在第一行输出 [[ORBIT_STATUS]] 加一条为这项任务现写的简短公开状态，再换行写正文。描述你当前真实能做的文本工作，例如「正在整理两种方案的差异」；不要输出正在连接、等待或正在输出等程序状态。不要公开内部推理，不要假称操作工具或已完成工作。简单问候可直接回答。其余各行正常作答。
         """)
+    }
+}
+
+struct OrbitReactionEvent {
+    let index: Int
+    let emoji: String
+    let original: String
+}
+
+struct OrbitReactionHeader {
+    static let palette = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👀", "🙏", "😊", "💯", "🤔"]
+    static let prefix = "[[ORBIT_REACT]] "
+    private var buffer = ""
+    private var done = false
+    private(set) var emoji: String?
+
+    mutating func push(_ delta: String) -> String {
+        guard !done else { return delta }
+        buffer += delta
+        if buffer.hasPrefix(Self.prefix), let newline = buffer.firstIndex(where: \.isNewline) {
+            let candidate = buffer[..<newline].dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespaces)
+            if Self.palette.contains(candidate) { emoji = candidate }
+            let body = String(buffer[buffer.index(after: newline)...])
+            done = true; buffer = ""
+            return body
+        }
+        if buffer.count <= 64 && (Self.prefix.hasPrefix(buffer) || buffer.hasPrefix(Self.prefix)) { return "" }
+        return drain()
+    }
+
+    mutating func drain() -> String {
+        defer { buffer = ""; done = true }
+        if buffer.hasPrefix(Self.prefix) {
+            let candidate = buffer.dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.palette.contains(candidate) { emoji = candidate }
+            return ""
+        }
+        return buffer
     }
 }
