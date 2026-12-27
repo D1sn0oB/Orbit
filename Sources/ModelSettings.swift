@@ -18,7 +18,7 @@ struct ModelSettings: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("\(bot.name) · 独立 API") {
+                Section {
                     TextField("HTTPS API 地址（例如 https://api.openai.com/v1）", text: $config.baseURL)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField(hasKey ? "已保存 Key，留空表示不更换" : "API Key", text: $key)
@@ -31,14 +31,14 @@ struct ModelSettings: View {
                         }
                     }
                     if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。") }
-                Section("本机用量和上限") {
+                } header: { Text("\(bot.name) · 独立 API") } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。") }
+                Section {
                     Stepper("每日最多 \(config.dailyCalls) 次请求", value: $config.dailyCalls, in: 1...500)
                     Stepper("单次输出上限：\(config.maxOutput) Token", value: $config.maxOutput, in: 128...8192, step: 128)
                     let usage = bot.usage?.today ?? .init()
                     Text("今日已发起 \(usage.calls) 次，服务商已报告 \(usage.reportedTokens) Token")
                     if usage.unreported > 0 { Text("\(usage.unreported) 次未报告 Token").foregroundStyle(.secondary) }
-                } footer: { Text("仅统计 Orbit 在本机发起的请求，不代表供应商余额或账单；中止或失败的已发出请求也计入上限。") }
+                } header: { Text("本机用量和上限") } footer: { Text("仅统计 Orbit 在本机发起的请求，不代表供应商余额或账单；中止或失败的已发出请求也计入上限。") }
             }
             .navigationTitle("API 配置")
             .toolbar {
