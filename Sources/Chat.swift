@@ -51,12 +51,10 @@ struct Chat: View {
                 var usage: Int? = nil
                 var reply = OrbitPublicReply()
                 do {
-                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false,
-                                                        onConnected: { progress(run.job, "模型已连接，等待首段回复") }) { delta in
+                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false) { delta in
                         let part = reply.push(delta)
                         if let status = part.status { progress(run.job, status) }
                         if !part.text.isEmpty {
-                            if incoming.isEmpty { progress(run.job, "正在输出回复") }
                             incoming += part.text
                         }
                     }

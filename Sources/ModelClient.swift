@@ -36,6 +36,15 @@ enum ModelClient {
     }
 
     static func models(config: ModelConfiguration, key: String) async throws -> [String] {
+        let data = try await modelListData(config: config, key: key)
+        guard let page = try? JSONDecoder().decode(ModelList.self, from: data) else {
+            throw Failure.invalidResponse
+        }
+        var seen = Set<String>()
+        return page.data.map(\.id).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    static func modelListData(config: ModelConfiguration, key: String) async throws -> Data {
         do {
             try Task.checkCancellation()
             var request = try request(config: config, key: key, route: "/models")
@@ -45,11 +54,7 @@ enum ModelClient {
             let (data, response) = try await session.data(for: request)
             try Task.checkCancellation()
             try validate(response)
-            guard let page = try? JSONDecoder().decode(ModelList.self, from: data) else {
-                throw Failure.invalidResponse
-            }
-            var seen = Set<String>()
-            return page.data.map(\.id).filter { !$0.isEmpty && seen.insert($0).inserted }
+            return data
         } catch {
             throw safeError(error)
         }
@@ -77,8 +82,7 @@ enum ModelClient {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            let body = ChatRequest(model: config.model, messages: messages, max_tokens: config.maxOutput,
-                                   stream_options: includeUsage ? .init() : nil)
+            let body = Self.chatRequest(config: config, messages: messages, includeUsage: includeUsage)
             guard let encoded = try? JSONEncoder().encode(body) else { throw Failure.encoding }
             request.httpBody = encoded
 
@@ -173,13 +177,44 @@ enum ModelClient {
         let data: [Entry]
     }
 
-    private struct ChatRequest: Encodable {
+    static func chatRequest(config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool) -> ChatRequest {
+        var body = ChatRequest(model: config.model, messages: messages, max_tokens: config.maxOutput,
+                               stream_options: includeUsage ? .init() : nil)
+        #if !MODEL_CLIENT_STANDALONE
+        if let choice = ModelCapabilities.selection(baseURL: config.baseURL, model: config.model,
+                                                    effort: config.reasoningEffort, transport: config.reasoningTransport) {
+            switch choice.transport {
+            case .topLevel:
+                body.reasoning_effort = choice.effort
+            case .deepSeek:
+                body.thinking = .init(type: choice.effort == "none" ? "disabled" : "enabled")
+                if choice.effort != "none" { body.reasoning_effort = choice.effort }
+            case .openRouter:
+                body.reasoning = .init(effort: choice.effort)
+            }
+            if choice.usesCompletionTokenLimit {
+                // Official OpenAI reasoning models can reject the legacy max_tokens key.
+                body.max_tokens = nil
+                body.max_completion_tokens = config.maxOutput
+            }
+        }
+        #endif
+        return body
+    }
+
+    struct ChatRequest: Encodable {
         struct StreamOptions: Encodable { let include_usage = true }
+        struct Thinking: Encodable { let type: String }
+        struct Reasoning: Encodable { let effort: String }
         let model: String
         let messages: [ModelMessage]
-        let max_tokens: Int
+        var max_tokens: Int?
+        var max_completion_tokens: Int? = nil
         let stream = true
         let stream_options: StreamOptions?
+        var reasoning_effort: String? = nil
+        var thinking: Thinking? = nil
+        var reasoning: Reasoning? = nil
     }
 
     private struct Chunk: Decodable {

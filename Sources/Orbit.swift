@@ -16,6 +16,7 @@ struct Home: View {
     @State private var storageWarning: String?
     @State private var manageGroups = false
     @State private var modelTarget: Bot?
+    @State private var deferredModelTarget: UUID?
     @State private var welcomeTarget: UUID?
     @State private var sortSidebar = false
     private var bots: [Bot] {
@@ -266,7 +267,7 @@ struct Home: View {
         } else { staged.bots[i].welcomeAttempted = true }
         staged.bots[i].usage = usage
         staged.bots[i].activeJobs.insert(job)
-        staged.bots[i].progressText = "正在连接模型"
+        staged.bots[i].progressText = ""
         do { try OrbitDisk.save(staged, to: storageURL) }
         catch { throw ModelIssue("无法保存本机用量，未发送请求。") }
         workspace = staged
@@ -427,10 +428,16 @@ struct Home: View {
                 }
             }
         }
-        .sheet(item: $panel) { item in
+        .sheet(item: $panel, onDismiss: {
+            if let id = deferredModelTarget {
+                deferredModelTarget = nil
+                modelTarget = bots.first { $0.id == id }
+            }
+        }) { item in
+            let profileID = current.id
             PanelView(
                 kind: item,
-                bot: current,
+                bot: bots.first { $0.id == profileID } ?? current,
                 bots: searchBots,
                 initialMark: creatorMark,
                 initialTint: creatorTint,
@@ -440,6 +447,15 @@ struct Home: View {
                     fresh.showsDemoConversation = false
                     bots.append(fresh)
                     go(fresh)
+                },
+                changeModel: { config in
+                    guard let i = bots.firstIndex(where: { $0.id == profileID }), !bots[i].isRunning,
+                          bots[i].modelConfiguration?.baseURL == config.baseURL else { return }
+                    bots[i].modelConfiguration = config
+                },
+                configureModel: {
+                    deferredModelTarget = profileID
+                    panel = nil
                 }
             )
         }

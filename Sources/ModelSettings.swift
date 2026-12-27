@@ -27,7 +27,7 @@ struct ModelSettings: View {
                     Button(task == nil ? "测试连接并检测模型" : "取消检测") { test() }
                     if !models.isEmpty {
                         Menu("可用模型 · \(models.count)") {
-                            ForEach(models.prefix(100), id: \.self) { model in Button(model) { config.model = model } }
+                            ForEach(models.prefix(100), id: \.self) { model in Button(model) { if config.model != model { config.reasoningEffort = nil; config.reasoningTransport = nil }; config.model = model } }
                         }
                     }
                     if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
@@ -59,6 +59,9 @@ struct ModelSettings: View {
         var c = config
         c.baseURL = c.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         c.model = c.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if c.model != bot.modelConfiguration?.model || c.baseURL != bot.modelConfiguration?.baseURL {
+            c.reasoningEffort = nil; c.reasoningTransport = nil
+        }
         return c
     }
     private func credential(_ c: ModelConfiguration) throws -> String {

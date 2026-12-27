@@ -52,11 +52,13 @@ struct WorkLine: View {
     var body: some View {
         HStack(spacing: 9) {
             ActivityPortrait(bot:bot, size:27, active:true)
+            if !bot.progressText.isEmpty {
             Text(bot.progressText)
                 .font(.body).lineLimit(1)
                 .foregroundStyle(Color.primary.opacity(dim && !reduced ? 0.4 : 0.95))
                 .animation(reduced ? nil : .easeInOut(duration: 1.15).repeatForever(autoreverses:true),value:dim)
                 .onAppear { dim = true }
+            }
             Spacer(minLength: 0)
         }.padding(.leading,4).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
     }

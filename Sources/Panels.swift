@@ -6,13 +6,16 @@ struct PanelView: View {
     let bots: [Bot]
     let go: (Bot)->Void
     let add: (Bot)->Void
+    let changeModel: (ModelConfiguration) -> Void
+    let configureModel: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft = Bot(name:"",mark:0,tint:0)
     @State private var motion = 0
     @State private var query = ""
     @State private var snowLayout = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    init(kind: Panel, bot: Bot, bots: [Bot], initialMark: Int, initialTint: Int, go: @escaping (Bot)->Void, add: @escaping (Bot)->Void) {
+    init(kind: Panel, bot: Bot, bots: [Bot], initialMark: Int, initialTint: Int, go: @escaping (Bot)->Void, add: @escaping (Bot)->Void, changeModel: @escaping (ModelConfiguration) -> Void, configureModel: @escaping () -> Void) {
+        self.changeModel = changeModel; self.configureModel = configureModel
         self.kind = kind; self.bot = bot; self.bots = bots; self.go = go; self.add = add
         if ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") {
             _draft = State(initialValue: Bot(name: "", mark: 13, tint: 7))
@@ -38,19 +41,21 @@ struct PanelView: View {
                         } }.listStyle(.plain)
                     }.onAppear { focus = true }
                 case .info:
+                  ScrollView {
                     VStack(spacing: 20) {
                         ZStack(alignment: .bottomTrailing) {
                             ActivityPortrait(bot: bot, size: 96, active: bot.isRunning)
                             if bot.pinned { PinBadge(size: 24).offset(x: 2, y: 2) }
                         }.padding(.bottom, 4)
                         Text(bot.name).font(.title.bold())
-                        Text("演示成员 · 本机临时会话").foregroundStyle(.secondary)
+                        BotModelControls(bot: bot, change: changeModel, configure: configureModel)
                         if bot.pinned {
                             Label("已置顶", systemImage: "pin.fill").font(.footnote.weight(.medium))
                                 .foregroundStyle(Color(red: 0.88, green: 0.48, blue: 0.08))
                         }
-                        Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced())
-                    }
+                        Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity).padding(24)
+                  }
                 }
             }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .info ? "查看资料" : "搜索")
                 .navigationBarTitleDisplayMode(.inline)
