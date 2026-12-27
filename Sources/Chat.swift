@@ -6,6 +6,7 @@ struct Chat: View {
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
+    let preview: (String) -> Void
     @State private var draft = ""
     @State private var lines: [String] = []
     @State private var choices = true
@@ -27,45 +28,34 @@ struct Chat: View {
     }
     func send(_ text:String) {
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+        preview(text)
         withAnimation(.spring(response:0.38,dampingFraction:0.82)) { lines.append(text); draft = ""; choices = false }
+    }
+    var sample: Bool { bot.showsDemoConversation && !peers.isEmpty }
+    var participantNames: String { peers.map { $0.displayName(in: peers) }.joined(separator: "、") }
+    var summary: String { "我和\(participantNames)聊过了。我们建议先定下方向，再决定如何分工。" }
+    var searchableMessages: [String] {
+        let initial = sample ? options + ["你们几个一起讨论一下，下一步做什么？", summary] : []
+        return initial + lines
     }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment:.leading,spacing:17) {
                     Text(bot.showsDemoConversation ? "界面样例 · 未连接 API" : "新会话 · 未连接 API").font(.caption).foregroundStyle(.tertiary).frame(maxWidth:.infinity)
-                    if bot.showsDemoConversation {
+                    if sample {
                         bubble("你们几个一起讨论一下，下一步做什么？",mine:true)
-                        bubble("好的，我现在就去问问 \(peers[0].name) 和 \(peers[1].name)，看看他们的建议。")
+                        bubble("好的，我现在就去问问 \(participantNames)，看看他们的建议。")
                         HStack(spacing:10) {
                             Rectangle().fill(.blue.opacity(0.4)).frame(height:1)
                             Text("新消息").font(.caption.weight(.semibold)).foregroundStyle(.blue)
                             Rectangle().fill(.blue.opacity(0.4)).frame(height:1)
                         }
-                        Menu {
-                            Section("打开交流记录") {
-                                ForEach(peers) { peer in
-                                    Button {
-                                        openThread(peer)
-                                    } label: { Label(peer.name, systemImage: "bubble.left.and.bubble.right") }
-                                }
-                            }
-                            Section {
-                                ForEach(peers) { peer in
-                                    Button {
-                                        goToBot(peer)
-                                    } label: { Label("前往 \(peer.name)", systemImage: "arrow.up.forward.square") }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing:7) {
-                                Text("4 条消息，与")
-                                HStack(spacing:-2) { ForEach(peers) { Face(bot:$0,size:19) } }
-                                Text("\(peers.count) 个 Bot")
-                                Image(systemName:"chevron.right").font(.caption2.weight(.bold))
-                            }.font(.subheadline).foregroundStyle(.secondary).padding(.vertical,5).contentShape(Rectangle())
-                        }.menuStyle(.borderlessButton).frame(maxWidth:.infinity)
-                        bubble("刚才我和 \(peers[0].name) 聊过了。我们觉得先明确你希望我优先帮忙的方向会更有效。")
+                        DiscussionLink(peers: peers, open: { peer in
+                            typing = false
+                            openThread(peer)
+                        }, go: goToBot)
+                        bubble(summary)
                         if choices {
                             VStack(alignment:.leading,spacing:11) {
                                 HStack(alignment:.firstTextBaseline) {
@@ -92,17 +82,16 @@ struct Chat: View {
                             .shadow(color:.black.opacity(0.055),radius:18,x:0,y:7)
                             .transition(.asymmetric(insertion:.scale(scale:0.97,anchor:.top).combined(with:.opacity),removal:.scale(scale:0.98,anchor:.top).combined(with:.opacity)))
                         }
-                        ForEach(lines.indices,id:\.self) { i in
-                            bubble(lines[i],mine:true)
-                            bubble("已在本会话记录。演示模式不会发起模型请求。")
-                        }
-                    } else {
+                    } else if lines.isEmpty {
                         ContentUnavailableView {
-                            Face(bot:bot,size:54).padding(.bottom,6)
+                            Face(bot:bot,size:54)
                             Text("和 \(bot.name) 开始聊天")
                         } description: {
-                            Text("尚未连接 AI API，因此还没有实际思考或读取资料。接入后，\(bot.name) 会先检查你授权的本机状态、任务进度和本应用用量，再生成自己的开场；供应商账户额度仅在其提供查询接口时显示。")
+                            Text("仅本机预览，未接入模型。")
                         }.frame(maxWidth:.infinity,minHeight:300)
+                    }
+                    ForEach(lines.indices,id:\.self) { i in
+                        bubble(lines[i],mine:true).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     Color.clear.frame(height:1).id("end")
                 }.padding(.horizontal,22).padding(.vertical,18)
@@ -125,7 +114,7 @@ struct Chat: View {
                         .frame(width: 42, height: 42)
                         .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.color, in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SolidButtonStyle())
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("发送")
             }
@@ -137,7 +126,7 @@ struct Chat: View {
         }
         .sheet(isPresented:$searching) {
             NavigationStack {
-                List((options + ["你们几个一起讨论一下，下一步做什么？", "刚才我和 \(peers[0].name) 聊过了。"] + lines).enumerated().filter { query.isEmpty || $0.element.localizedCaseInsensitiveContains(query) },id:\.offset) { item in Text(item.element) }
+                List(searchableMessages.enumerated().filter { query.isEmpty || $0.element.localizedCaseInsensitiveContains(query) },id:\.offset) { item in Text(item.element) }
                     .searchable(text:$query,prompt:"搜索本会话").navigationTitle("聊天查找").toolbar { Button("完成") { searching = false } }
             }.presentationBackground(.regularMaterial)
         }

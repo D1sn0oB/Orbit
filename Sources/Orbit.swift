@@ -30,13 +30,22 @@ struct Home: View {
     @State private var newName = ""
     @State private var groupTarget: Bot?
     @State private var recent: [UUID] = []
-    @State private var threadTarget: Bot?
+    @State private var threadTarget: UUID?
+    @State private var excerpts: [UUID: String] = [:]
+    private let emptyBot = Bot(name: "", mark: 0, tint: 0, showsDemoConversation: false)
     @State private var deleteTarget: UUID?
     @State private var confirmDelete = false
 
     private var visibleBots: [Bot] { bots.filter { showsHidden || !$0.hidden } }
-    private var current: Bot { bots.first { $0.id == selected } ?? bots[0] }
-    private var peers: [Bot] { bots.filter { $0.id != current.id && !$0.hidden } }
+    private var current: Bot { visibleBots.first { $0.id == selected } ?? visibleBots.first ?? emptyBot }
+    private func partners(_ member: Bot) -> [Bot] {
+        guard member.showsDemoConversation else { return [] }
+        return bots.filter { $0.id != member.id && $0.showsDemoConversation && !$0.hidden }
+    }
+    private var peers: [Bot] { partners(current) }
+    private var searchBots: [Bot] {
+        visibleBots.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) }
+    }
     private var regularBots: [Bot] { visibleBots.filter { !$0.pinned } }
     private var ungroupedBots: [Bot] { regularBots.filter { $0.groupName == nil } }
     private var groupedBotSections: [BotGroup] {
@@ -50,13 +59,15 @@ struct Home: View {
     }
 
     func go(_ bot: Bot) {
+        threadTarget = nil
         selected = bot.id
         if let index = bots.firstIndex(where: { $0.id == bot.id }) { bots[index].unread = false }
         panel = nil
     }
 
     func openThread(with peer: Bot) {
-        threadTarget = peer
+        guard peers.contains(where: { $0.id == peer.id }) else { return }
+        threadTarget = peer.id
     }
 
     func togglePinned(_ bot: Bot) {
@@ -103,10 +114,20 @@ struct Home: View {
                 rename = true
             }
             Button(bot.hidden ? "取消隐藏" : "隐藏", systemImage: bot.hidden ? "eye" : "eye.slash", role: bot.hidden ? nil : .destructive) {
-                if let index = bots.firstIndex(where: { $0.id == bot.id }) { bots[index].hidden.toggle() }
+                if let i = bots.firstIndex(where: { $0.id == bot.id }) {
+                    bots[i].hidden.toggle()
+                    threadTarget = nil
+                    if bots[i].hidden && current.id == bot.id { selected = bots.first(where: { !$0.hidden })?.id }
+                }
             }
             Menu("更多", systemImage: "ellipsis") {
-                Button("打开只读交流记录", systemImage: "bubble.left.and.bubble.right") { openThread(with: bot) }
+                if peers.contains(where: { $0.id == bot.id }) {
+                    Button("打开只读交流记录", systemImage: "bubble.left.and.bubble.right") { openThread(with: bot) }
+                } else if current.id == bot.id && !peers.isEmpty {
+                    Menu("打开只读交流记录", systemImage: "bubble.left.and.bubble.right") {
+                        ForEach(peers) { other in Button(other.displayName(in: peers)) { openThread(with: other) } }
+                    }
+                }
                 Button("查看资料", systemImage: "person.crop.circle") { go(bot); panel = .info }
                 Button("删除 Bot", systemImage: "trash", role: .destructive) {
                     deleteTarget = bot.id
@@ -114,12 +135,11 @@ struct Home: View {
                 }
             }
         } preview: {
-            BotContextPreview(bot: bot)
+            BotContextPreview(bot: bot, excerpt: excerpts[bot.id])
         }
     }
 
-    var body: some View {
-        NavigationSplitView {
+    private var sidebar: some View {
             List(selection: $selected) {
                 Section("已置顶") {
                     ForEach(visibleBots.filter { $0.pinned }) { row($0) }
@@ -143,7 +163,9 @@ struct Home: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 225, ideal: 285, max: 390)
+            .environment(\.defaultMinListRowHeight, 1)
+            .listSectionSpacing(6)
+            .navigationSplitViewColumnWidth(min: 225, ideal: 320, max: 390)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("搜索", systemImage: "magnifyingglass") { panel = .search }
@@ -159,27 +181,31 @@ struct Home: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Label("本地演示 · 0.1", systemImage: "person.crop.circle")
+                Label("本地演示 · 0.1.3", systemImage: "person.crop.circle")
                     .foregroundStyle(.secondary).padding()
             }
-        } detail: {
+    }
+
+    private func conversation(_ bot: Bot) -> some View {
+        Chat(bot: bot, peers: partners(bot), panel: $panel,
+             openThread: { openThread(with: $0) }, goToBot: go,
+             preview: { excerpts[bot.id] = $0 })
+            .opacity(bot.id == current.id ? 1 : 0)
+            .allowsHitTesting(bot.id == current.id)
+            .accessibilityHidden(bot.id != current.id)
+    }
+
+    private var detail: some View {
             NavigationStack {
                 ZStack {
-                    ForEach(bots) { bot in
-                        Chat(
-                            bot: bot,
-                            peers: Array(peers.filter { $0.id != bot.id }.prefix(4)),
-                            panel: $panel,
-                            openThread: { openThread(with: $0) },
-                            goToBot: { go($0) }
-                        )
-                        .opacity(bot.id == current.id ? 1 : 0)
-                        .allowsHitTesting(bot.id == current.id)
-                        .accessibilityHidden(bot.id != current.id)
+                    ForEach(bots) { bot in conversation(bot) }
+                    if visibleBots.isEmpty {
+                        ContentUnavailableView("没有可见的 Bot", systemImage: "bubble.left.and.bubble.right", description: Text("点击＋创建，或从筛选中选择显示已隐藏。"))
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                  if !visibleBots.isEmpty {
                     ToolbarItem(placement: .principal) {
                         Button { panel = .info } label: {
                             HStack { Face(bot: current, size: 21); Text(current.name).lineLimit(1) }
@@ -201,13 +227,20 @@ struct Home: View {
                         }
                     }
                 }
-                .navigationDestination(item: $threadTarget) { peer in
-                    ThreadReader(owner: current, peer: peer)
+                }
+                .navigationDestination(item: $threadTarget) { id in
+                    if let peer = peers.first(where: { $0.id == id }) {
+                        ThreadReader(owner: current, peer: peer)
+                    }
                 }
             }
-        }
-        .onAppear { if selected == nil { selected = bots[1].id } }
+    }
+
+    var body: some View {
+        NavigationSplitView { sidebar } detail: { detail }
+        .onAppear { if selected == nil { selected = bots.dropFirst().first?.id ?? bots.first?.id } }
         .onChange(of: selected) { _, id in
+            threadTarget = nil
             if let id {
                 recent.removeAll { $0 == id }
                 recent.insert(id, at: 0)
@@ -230,14 +263,16 @@ struct Home: View {
             Button("取消", role: .cancel) { deleteTarget = nil }
             Button("删除", role: .destructive) {
                 if let id = deleteTarget {
+                    threadTarget = nil
+                    excerpts[id] = nil
                     bots.removeAll { $0.id == id }
-                    if selected == id { selected = bots.first?.id }
+                    if selected == id { selected = visibleBots.first?.id }
                 }
                 deleteTarget = nil
             }
         } message: { Text("此操作会移除本机演示成员。") }
         .sheet(item: $groupTarget) { bot in
-            GroupNameSheet(botName: bot.name) { name in
+            GroupNameSheet(botName: bot.name, members: bots.filter { $0.id != bot.id }) { name in
                 if let index = bots.firstIndex(where: { $0.id == bot.id }) { bots[index].groupName = name }
             }
             .presentationBackground(.regularMaterial)
@@ -247,8 +282,7 @@ struct Home: View {
             PanelView(
                 kind: item,
                 bot: current,
-                others: Array(peers.prefix(4)),
-                bots: bots.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) },
+                bots: searchBots,
                 go: go,
                 add: { bot in
                     var fresh = bot
@@ -263,6 +297,7 @@ struct Home: View {
 
 private struct BotContextPreview: View {
     let bot: Bot
+    let excerpt: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 11) {
@@ -271,7 +306,7 @@ private struct BotContextPreview: View {
                 Spacer(minLength: 0)
             }
             Divider()
-            Text(bot.showsDemoConversation ? "最近会话消息预览" : "新会话，尚无消息")
+            Text(excerpt ?? (bot.showsDemoConversation ? "你更想让我先研究哪个方向？" : "新会话，尚无消息"))
                 .font(.body)
                 .lineLimit(4)
                 .padding(12)
@@ -279,21 +314,23 @@ private struct BotContextPreview: View {
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .padding(14)
-        .frame(width: 250)
+        .frame(width: 310)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
 private struct GroupNameSheet: View {
     let botName: String
+    let members: [Bot]
     let save: (String) -> Void
+    var full: Bool { members.filter { $0.groupName == name.trimmingCharacters(in: .whitespacesAndNewlines) }.count >= 15 }
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     var body: some View {
         NavigationStack {
             Form {
                 Section("分组名称") { TextField("例如：开发团队", text: $name) }
-                Section { Text("将 \(botName) 移入这个分组。") }
+                Section { Text(full ? "该组已有 15 个 Bot" : "将 \(botName) 移入这个分组。") }
             }
             .navigationTitle("新建分组")
             .toolbar {
@@ -302,7 +339,7 @@ private struct GroupNameSheet: View {
                     Button("保存") {
                         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !clean.isEmpty { save(clean); dismiss() }
-                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.disabled(full || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

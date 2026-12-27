@@ -3,13 +3,13 @@ import SwiftUI
 struct PanelView: View {
     let kind: Panel
     let bot: Bot
-    let others: [Bot]
     let bots: [Bot]
     let go: (Bot)->Void
     let add: (Bot)->Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft = Bot(name:"",mark:4,tint:9)
-        @State private var query = ""
+    @State private var motion = 0
+    @State private var query = ""
     @FocusState private var focus: Bool
     var clean: String { draft.name.trimmingCharacters(in:.whitespacesAndNewlines) }
     var body: some View {
@@ -30,57 +30,69 @@ struct PanelView: View {
             }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .info ? "查看资料" : "搜索")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭",systemImage:"xmark") { dismiss() } } }
-        }.presentationBackground(.regularMaterial).presentationCornerRadius(30).presentationDragIndicator(.hidden).presentationSizing(.form)
+        }.presentationBackground(Color(uiColor: .systemGroupedBackground)).presentationCornerRadius(30).presentationDragIndicator(.hidden).presentationSizing(.form)
     }
     func jump(_ b: Bot) -> some View {
         Button { go(b) } label: { HStack(spacing:14) { Face(bot:b); Text(b.name); Spacer(); Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }.contentShape(Rectangle()) }.buttonStyle(.plain)
     }
+    private func avatarRow(_ range: Range<Int>) -> some View {
+        HStack(spacing: 8) {
+            ForEach(range, id: \.self) { i in
+                Button {
+                    draft.mark = i
+                    motion += 1
+                } label: {
+                    Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 41)
+                        .overlay {
+                            AvatarShape(mark: i).stroke(Color.secondary.opacity(draft.mark == i ? 0.48 : 0), lineWidth: 1.75)
+                                .scaleEffect(1.21)
+                        }
+                        .frame(width: 50, height: 50).contentShape(Rectangle())
+                }.buttonStyle(SolidButtonStyle()).accessibilityLabel("头像样式 \(i+1)")
+                    .accessibilityAddTraits(i == draft.mark ? .isSelected : [])
+            }
+        }
+    }
+    private func swatches(_ range: Range<Int>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(range, id: \.self) { i in
+                Button {
+                    draft.tint = i
+                    motion += 1
+                } label: {
+                    Circle().fill(palette[i]).frame(width: 26, height: 26)
+                        .overlay(Circle().stroke(Color.secondary.opacity(i == draft.tint ? 0.48 : 0), lineWidth: 2).padding(-4))
+                        .frame(minWidth: 44, maxWidth: 85, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(SolidButtonStyle()).accessibilityLabel("颜色 \(i+1)")
+                    .accessibilityAddTraits(i == draft.tint ? .isSelected : [])
+            }
+        }.frame(maxWidth: range.count == 5 ? 425 : 510)
+    }
     var editor: some View {
         ScrollView {
             VStack(spacing: 18) {
-                Face(bot: draft, size: 74)
+                PortraitPreview(bot: draft, trigger: motion)
                     .padding(.top, 6)
                 TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.72, green: 0.72, blue: 0.74)))
+                    .foregroundStyle(Color(red: 0.76, green: 0.76, blue: 0.77)))
                     .multilineTextAlignment(.center)
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.black)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 16)
                     .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                     .glassEffect(.regular.tint(.white).interactive(), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Color.black.opacity(0.035), lineWidth: 1))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 9) {
-                    ForEach(marks, id: \.self) { i in
-                        Button {
-                            withAnimation(.interactiveSpring(response: 0.52, dampingFraction: 0.82, blendDuration: 0.18)) { draft.mark = i }
-                        } label: {
-                            Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 32)
-                                .frame(width: 50, height: 50)
-                                .background(Color.clear, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.black.opacity(draft.mark == i ? 0.22 : 0), lineWidth: 1.5))
-                                .scaleEffect(draft.mark == i ? 1.04 : 1)
-                                .animation(.interactiveSpring(response: 0.45, dampingFraction: 0.78), value: draft.mark)
-                        }.buttonStyle(.plain).accessibilityLabel("头像样式 \(i + 1)")
-                    }
-                }.frame(maxWidth: 310)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 3) {
-                    ForEach(palette.indices, id: \.self) { i in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.22)) { draft.tint = i }
-                        } label: {
-                            Circle().fill(palette[i]).frame(width: 23, height: 23).padding(8)
-                                .overlay(Circle().stroke(Color.black.opacity(i == draft.tint ? 0.3 : 0), lineWidth: 2).padding(3))
-                                .scaleEffect(i == draft.tint ? 1.06 : 1)
-                                .animation(.easeInOut(duration: 0.2), value: draft.tint)
-                        }.buttonStyle(.plain).accessibilityLabel("颜色 \(i + 1)")
-                    }
-                }.frame(maxWidth: 410)
-                Text("仅用于界面预览，退出应用后不保留。")
-                    .font(.footnote)
-                    .foregroundStyle(Color(red: 0.63, green: 0.63, blue: 0.65))
-                    .padding(.top, -2)
+                VStack(spacing: 8) {
+                    avatarRow(0..<5)
+                    avatarRow(5..<10)
+                    avatarRow(10..<14)
+                }.padding(.vertical, 7)
+                VStack(spacing: 1) {
+                    swatches(0..<6)
+                    swatches(6..<11)
+                }.padding(.bottom, 13)
                 Button { var b = draft; b.name = clean; add(b) } label: {
                     Text("创建")
                         .font(.headline.weight(.semibold))
@@ -89,11 +101,11 @@ struct PanelView: View {
                         .padding(.vertical, 14)
                         .background(clean.isEmpty ? disabledControlColor : .black, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SolidButtonStyle())
                 .disabled(clean.isEmpty)
                 .padding(.top, -1)
             }
-            .padding(.horizontal, 27)
+            .padding(.horizontal, 18)
             .padding(.top, 5)
             .padding(.bottom, 18)
         }

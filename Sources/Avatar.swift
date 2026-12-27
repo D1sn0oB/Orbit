@@ -29,12 +29,12 @@ struct Bot: Identifiable {
     var color: Color { palette[min(max(tint, 0), palette.count - 1)] }
 }
 
-private let avatarSampleCount = 96
+private let avatarSampleCount = PortraitSamples.count
 private let avatarTau = CGFloat.pi * 2
 
 struct AvatarVector: VectorArithmetic {
     var values: [Double]
-    static var zero = AvatarVector(values: Array(repeating: 0, count: avatarSampleCount))
+    static let zero = AvatarVector(values: Array(repeating: 0, count: avatarSampleCount))
     var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
     mutating func scale(by rhs: Double) { values = values.map { $0 * rhs } }
     static func + (lhs: AvatarVector, rhs: AvatarVector) -> AvatarVector {
@@ -45,64 +45,17 @@ struct AvatarVector: VectorArithmetic {
     }
 }
 
-private func smoothRadial(_ angle: CGFloat, base: CGFloat, amplitude: CGFloat, lobes: CGFloat, phase: CGFloat = 0) -> CGFloat {
-    base + amplitude * cos(lobes * angle + phase)
-}
-
-private func polygonRadius(sides: Int, angle: CGFloat, rotation: CGFloat = 0, cornerSoftness: CGFloat = 0) -> CGFloat {
-    let step = avatarTau / CGFloat(sides)
-    var local = (angle - rotation).truncatingRemainder(dividingBy: step)
-    if local < 0 { local += step }
-    let centered = local - step / 2
-    let sharp = cos(step / 2) / max(cos(centered), 0.001)
-    return 1 + (sharp - 1) * (1 - cornerSoftness)
-}
-
-private func heartRadius(_ angle: CGFloat) -> CGFloat {
-    let upperIndent = pow(max(0, -sin(angle)), 7)
-    let lobes = pow(abs(cos(angle)), 0.72)
-    return 0.78 + 0.14 * sin(angle) + 0.22 * lobes - 0.22 * upperIndent
-}
-
-private func avatarRadius(style: Int, angle: CGFloat) -> CGFloat {
-    switch style {
-    case 0: return 0.99 + 0.012 * cos(3 * angle + 0.2)
-    case 1: return 0.83 + 0.12 * cos(3 * angle + .pi / 2) + 0.035 * cos(5 * angle)
-    case 2: return polygonRadius(sides: 4, angle: angle, rotation: .pi / 4, cornerSoftness: 0.32)
-    case 3: return smoothRadial(angle, base: 0.84, amplitude: 0.14, lobes: 4, phase: .pi / 2)
-    case 4: return 0.88 + 0.10 * cos(5 * angle + 0.18) + 0.025 * cos(3 * angle)
-    case 5: return heartRadius(angle)
-    case 6: return 0.84 + 0.14 * cos(8 * angle + .pi / 2)
-    case 7: return 0.84 + 0.18 * (0.5 - 0.5 * sin(angle))
-    case 8:
-        let c = cos(angle), s = sin(angle)
-        return 1 / sqrt((c * c) / (1.14 * 1.14) + (s * s) / (0.72 * 0.72))
-    case 9: return polygonRadius(sides: 3, angle: angle, rotation: -.pi / 2, cornerSoftness: 0.14)
-    case 10: return polygonRadius(sides: 5, angle: angle, rotation: -.pi / 2, cornerSoftness: 0.12)
-    case 11: return 0.79 + 0.19 * (0.5 + 0.5 * cos(10 * angle))
-    case 12: return polygonRadius(sides: 6, angle: angle, rotation: 0, cornerSoftness: 0.15)
-    default: return 0.67 + 0.30 * pow(abs(cos(3 * angle)), 8)
-    }
-}
-
-private func avatarContour(mark: Int) -> AvatarVector {
-    let index = min(max(mark, 0), 13)
-    let values = (0..<avatarSampleCount).map { sample -> Double in
-        let angle = CGFloat(sample) / CGFloat(avatarSampleCount) * avatarTau - .pi / 2
-        return Double(avatarRadius(style: index, angle: angle))
-    }
-    return AvatarVector(values: values)
-}
-
 struct AvatarShape: Shape {
     var contour: AvatarVector
     var animatableData: AvatarVector {
         get { contour }
         set { contour = newValue }
     }
-    init(mark: Int) { contour = avatarContour(mark: mark) }
+    init(mark: Int) {
+        contour = AvatarVector(values: PortraitSamples.curves[mark])
+    }
     func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) * 0.425
+        let scale = min(rect.width, rect.height) * 0.5
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let points = contour.values.enumerated().map { index, value -> CGPoint in
             let angle = CGFloat(index) / CGFloat(avatarSampleCount) * avatarTau - .pi / 2
@@ -125,58 +78,124 @@ struct AvatarShape: Shape {
     }
 }
 
-private struct SnowflakeLines: View {
-    var size: CGFloat
-    var body: some View {
-        Canvas { context, canvasSize in
-            let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
-            let reach = size * 0.24
-            var path = Path()
-            for arm in 0..<3 {
-                let angle = CGFloat(arm) * .pi / 3
-                let dx = cos(angle) * reach
-                let dy = sin(angle) * reach
-                path.move(to: CGPoint(x: center.x - dx, y: center.y - dy))
-                path.addLine(to: CGPoint(x: center.x + dx, y: center.y + dy))
-                for direction in [-1.0, 1.0] {
-                    let end = CGPoint(x: center.x + CGFloat(direction) * dx * 0.72, y: center.y + CGFloat(direction) * dy * 0.72)
-                    for side in [-1.0, 1.0] {
-                        let branchAngle = angle + CGFloat(direction * side) * .pi / 3
-                        path.move(to: end)
-                        path.addLine(to: CGPoint(x: end.x - cos(branchAngle) * size * 0.11, y: end.y - sin(branchAngle) * size * 0.11))
-                    }
-                }
+
+// One shared angled pose for the picker, animated hero and chats.
+private struct FlakeMask: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        for gap in PortraitSamples.gaps[0] {
+            for i in stride(from: 0, to: gap.count - 1, by: 2) {
+                let v = CGPoint(x: rect.midX + CGFloat(gap[i]) * rect.width / 2,
+                                y: rect.midY + CGFloat(gap[i+1]) * rect.height / 2)
+                if i == 0 { p.move(to: v) } else { p.addLine(to: v) }
             }
-            context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: max(0.8, size * 0.045), lineCap: .round, lineJoin: .round))
+            p.closeSubpath()
         }
-        .frame(width: size, height: size)
-        .allowsHitTesting(false)
+        return p
+    }
+}
+
+private struct Eyelid: Shape {
+    var smile: CGFloat
+    var animatableData: CGFloat {
+        get { smile }
+        set { smile = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        let s = smile
+        let x = rect.midX, y = rect.midY
+        let w = rect.width * 0.59 * s
+        let h = max(0, (rect.height - rect.width) / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: x - w, y: y + h - s * h * 0.45))
+        path.addCurve(to: CGPoint(x: x + w, y: y - h + 1.55 * h * s),
+                      control1: CGPoint(x: x - w, y: y - h * s),
+                      control2: CGPoint(x: x + w, y: y - h * (0.5 + 0.5 * s)))
+        return path
     }
 }
 
 struct Face: View {
     let bot: Bot
-    var size: CGFloat = 26
+    var size: CGFloat = 29
+    var smile: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    private var eyeData: [Double] { PortraitSamples.eyes[bot.mark] }
+    private func eye(_ index: Int) -> some View {
+        let e = eyeData
+        let width = CGFloat(e[index+2]) * size / 2
+        let height = CGFloat(e[index+3]) * size / 2
+        return Eyelid(smile: smile)
+            .stroke(Color.white, style: StrokeStyle(lineWidth: width, lineCap: .round))
+            .frame(width: width, height: height)
+            .rotationEffect(.degrees(e[index+4]))
+            .offset(x: CGFloat(e[index]) * size / 2, y: CGFloat(e[index+1]) * size / 2)
+    }
     var body: some View {
         ZStack {
             AvatarShape(mark: bot.mark)
                 .fill(bot.color)
-                .animation(.interactiveSpring(response: 0.52, dampingFraction: 0.86, blendDuration: 0.14), value: bot.mark)
-                .animation(.easeInOut(duration: 0.22), value: bot.tint)
-            SnowflakeLines(size: size)
-                .opacity(bot.mark == 13 ? 1 : 0)
-                .animation(.easeInOut(duration: 0.28), value: bot.mark)
-            HStack(spacing: size * 0.08) {
-                Capsule().frame(width: size * 0.085, height: size * 0.22)
-                Capsule().frame(width: size * 0.085, height: size * 0.22)
-            }
-            .foregroundStyle(.white)
-            .rotationEffect(.degrees(-18))
-            .opacity(bot.mark == 13 ? 0 : 1)
-            .animation(.easeInOut(duration: 0.28), value: bot.mark)
-            .allowsHitTesting(false)
+                .overlay {
+                    if scheme == .dark && bot.tint == 0 {
+                        AvatarShape(mark: bot.mark).stroke(.white.opacity(0.45),lineWidth: 1)
+                    }
+                }
+            FlakeMask().fill(Color.black)
+                .opacity(bot.mark == 13 ? 1 : 0).blendMode(.destinationOut)
+            eye(0)
+            eye(5)
         }
         .frame(width: size, height: size)
-        .clipped()
+        .compositingGroup()
+        .animation(reduceMotion ? nil : .spring(response: 0.31, dampingFraction: 0.86), value: bot.mark)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.21), value: bot.tint)
+        .accessibilityHidden(true)
+    }
+}
+
+// A new tap cancels the previous expression, not the silhouette interpolation.
+struct PortraitPreview: View {
+    let bot: Bot
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var smile: CGFloat = 0
+    @State private var tilt: Double = 0
+    @State private var lift: CGFloat = 0
+    @State private var stretch: CGFloat = 1
+    private func pose(_ s: CGFloat, _ angle: Double, _ y: CGFloat, _ k: CGFloat, duration: Double) {
+        withAnimation(.easeInOut(duration: duration)) {
+            smile = s; tilt = angle; lift = y; stretch = k
+        }
+    }
+    var body: some View {
+        Face(bot: bot, size: 78, smile: smile)
+            .scaleEffect(x: 1 / stretch, y: stretch)
+            .rotationEffect(.degrees(tilt)).offset(y: lift)
+            .task(id: trigger) {
+                guard !reduceMotion else { return }
+                do {
+                    pose(0, 0, 0, 1, duration: 0.18)
+                    try await Task.sleep(for: .milliseconds(880))
+                    pose(1, 0, 3, 0.92, duration: 0.18)
+                    try await Task.sleep(for: .milliseconds(185))
+                    pose(1, -10, -9, 1.045, duration: 0.24)
+                    try await Task.sleep(for: .milliseconds(240))
+                    pose(1, -9, 3, 0.955, duration: 0.19)
+                    try await Task.sleep(for: .milliseconds(195))
+                    pose(1, 9, -8, 1.035, duration: 0.23)
+                    try await Task.sleep(for: .milliseconds(235))
+                    pose(0, 5, 1, 0.98, duration: 0.16)
+                    try await Task.sleep(for: .milliseconds(165))
+                    pose(0, 0, 0, 1, duration: 0.26)
+                } catch { return }
+            }
+    }
+}
+
+struct SolidButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
