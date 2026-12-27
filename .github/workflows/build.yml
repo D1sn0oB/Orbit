@@ -73,6 +73,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Render native iPad snowflake screen
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 12
         run: bash .github/scripts/snapshot.sh

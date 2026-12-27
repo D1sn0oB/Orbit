@@ -70,10 +70,15 @@ struct PanelView: View {
                 Button {
                     choose(i)
                 } label: {
-                    Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 41)
+                    Face(bot: Bot(name: "", mark: i, tint: snowLayout ? 7 : draft.tint), size: 41)
                         .overlay {
-                            AvatarShape(mark: i).stroke(Color.secondary.opacity(draft.mark == i ? 0.48 : 0), lineWidth: 1.75)
-                                .scaleEffect(1.21)
+                            if i == 13 {
+                                SnowflakeSelection().fill(Color(red: 0.75, green: 0.75, blue: 0.755), style: FillStyle(eoFill: true))
+                                    .opacity(draft.mark == i ? 1 : 0)
+                            } else {
+                                AvatarShape(mark: i).stroke(Color.secondary.opacity(draft.mark == i ? 0.48 : 0), lineWidth: 1.75)
+                                    .scaleEffect(1.21)
+                            }
                         }
                         .frame(width: 50, height: 50).contentShape(Rectangle())
                 }.buttonStyle(AvatarPressStyle()).accessibilityLabel("头像样式 \(i+1)")
