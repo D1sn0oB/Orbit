@@ -304,10 +304,10 @@ struct Home: View {
     private func conversation(_ bot: Bot) -> some View {
         Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
+             progress: { updateModelStatus(bot.id, job: $0, text: $1) },
              configure: { modelTarget = bot },
              shouldWelcome: welcomeTarget == bot.id,
              consumeWelcome: { if welcomeTarget == bot.id { welcomeTarget = nil } },
-             progress: { updateModelStatus(bot.id, job: $0, text: $1) },
              begin: { try beginModel(bot.id, text: $0) },
              finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2) },
              lines: Binding(get: { workspace.messages[bot.id] ?? [] }, set: { workspace.messages[bot.id] = $0 }))
