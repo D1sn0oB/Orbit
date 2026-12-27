@@ -63,7 +63,9 @@ struct AvatarShape: Shape {
     init(mark: Int, front: Bool = false) {
         self.mark = mark
         self.front = front
-        contour = AvatarVector(values: mark == 13 ? SnowflakeData.contour : (front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark]))
+        contour = AvatarVector(values: mark == 13
+            ? (front ? SnowflakeData.frontContour : PortraitSamples.curves[mark])
+            : (front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark]))
     }
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) * 0.5
@@ -86,8 +88,13 @@ struct AvatarShape: Shape {
         }
         path.closeSubpath()
         if mark == 13 {
-            let loops = front ? SnowflakeData.front : SnowflakeData.grid
-            for loop in loops.dropFirst() {
+            let loops = front ? SnowflakeData.front : PortraitSamples.gaps[0].map { raw in
+                stride(from: 0, to: raw.count, by: 2).map { i in
+                    [Double(raw[i]) / 10000.0, Double(raw[i + 1]) / 10000.0]
+                }
+            }
+            let cutouts = front ? Array(loops.dropFirst()) : loops
+            for loop in cutouts {
                 guard let first = loop.first else { continue }
                 path.move(to: CGPoint(x: center.x + CGFloat(first[0]) * min(rect.width, rect.height),
                                       y: center.y + CGFloat(first[1]) * min(rect.width, rect.height)))
