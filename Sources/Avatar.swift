@@ -63,14 +63,7 @@ struct AvatarShape: Shape {
     init(mark: Int, front: Bool = false) {
         self.mark = mark
         self.front = front
-        if mark == 13 && !front {
-            contour = AvatarVector(values: (0..<avatarSampleCount).map { i in
-                let a = Double(i) / Double(avatarSampleCount) * .pi * 2 - .pi / 2
-                return 0.22 + 0.70 * pow(abs(cos(3 * a)), 8)
-            })
-        } else {
-            contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
-        }
+        contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
     }
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) * 0.5
@@ -92,12 +85,19 @@ struct AvatarShape: Shape {
             path.addQuadCurve(to: midpoint(current, next), control: current)
         }
         path.closeSubpath()
-        if mark == 13 && !front {
-            for gap in PortraitSamples.gaps[0] {
-                guard gap.count >= 6 else { continue }
-                path.move(to: CGPoint(x: center.x + gap[0] * scale / 10000, y: center.y + gap[1] * scale / 10000))
-                for i in stride(from: 2, to: gap.count, by: 2) {
-                    path.addLine(to: CGPoint(x: center.x + gap[i] * scale / 10000, y: center.y + gap[i+1] * scale / 10000))
+        if mark == 13 {
+            let holes = front ? SnowflakeData.frontHoles : PortraitSamples.gaps[0].map { raw in
+                stride(from: 0, to: raw.count, by: 2).map { i in
+                    CGPoint(x: 96 + raw[i] * 184, y: 96 + raw[i+1] * 184)
+                }
+            }
+            for contour in holes {
+                guard let first = contour.first else { continue }
+                path.move(to: CGPoint(x: center.x + (first.x - 96) * scale / 184,
+                                      y: center.y + (first.y - 96) * scale / 184))
+                for point in contour.dropFirst() {
+                    path.addLine(to: CGPoint(x: center.x + (point.x - 96) * scale / 184,
+                                             y: center.y + (point.y - 96) * scale / 184))
                 }
                 path.closeSubpath()
             }
@@ -140,19 +140,18 @@ struct Face: View {
         let e = eyeData
         let width = CGFloat(e[index+2]) * size / 2
         let height = width + (CGFloat(e[index+3]) * size / 2 - width) * eyeOpenness
-        let centerX = CGFloat(e[index]) * size / 2 * (smile > 0.01 ? 1.42 : 1)
         return Eyelid(smile: smile)
             .stroke(Color.white, style: StrokeStyle(lineWidth: width, lineCap: .round))
             .frame(width: width, height: height)
             .rotationEffect(.degrees(e[index+4]))
-            .offset(x: centerX, y: CGFloat(e[index+1]) * size / 2)
+            .offset(x: CGFloat(e[index]) * size / 2, y: CGFloat(e[index+1]) * size / 2)
     }
     var body: some View {
         ZStack {
             AvatarShape(mark: bot.mark, front: front)
-                .fill(bot.color, style: FillStyle(eoFill: bot.mark == 13 && !front))
+                .fill(bot.color, style: FillStyle(eoFill: bot.mark == 13))
                 .overlay {
-                    if scheme == .dark && bot.tint == 0 {
+                    if scheme == .dark && bot.tint == 0 && bot.mark != 13 {
                         AvatarShape(mark: bot.mark, front: front).stroke(.white.opacity(0.45),lineWidth: 1)
                     }
                 }

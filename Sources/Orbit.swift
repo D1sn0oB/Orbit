@@ -95,7 +95,7 @@ struct Home: View {
                     Circle().fill(.blue).frame(width: 8, height: 8).accessibilityLabel("未读")
                 }
             }
-            .padding(.vertical, 1)
+            .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -162,7 +162,7 @@ struct Home: View {
                 }
             }
             .environment(\.defaultMinListRowHeight, 1)
-            .listSectionSpacing(2)
+            .listSectionSpacing(6)
             .navigationSplitViewColumnWidth(min: 225, ideal: 320, max: 390)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
