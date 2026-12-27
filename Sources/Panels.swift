@@ -7,7 +7,8 @@ struct PanelView: View {
     let go: (Bot)->Void
     let add: (Bot)->Void
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = Bot(name:"",mark:4,tint:9)
+    @State private var draft = Bot(name:"",mark:0,tint:0)
+    @State private var showMotion = false
     @State private var motion = 0
     @State private var query = ""
     @FocusState private var focus: Bool
@@ -25,7 +26,15 @@ struct PanelView: View {
                         } }.listStyle(.plain)
                     }.onAppear { focus = true }
                 case .info:
-                    VStack(spacing:20) { Face(bot:bot,size:74); Text(bot.name).font(.title.bold()); Text("演示成员 · 本机临时会话").foregroundStyle(.secondary); Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced()) }
+                    VStack(spacing: 20) {
+                        ActivityPortrait(bot: bot, size: 74, active: showMotion)
+                        Text(bot.name).font(.title.bold())
+                        Text("演示成员 · 本机临时会话").foregroundStyle(.secondary)
+                        Button(showMotion ? "停止预览" : "预览运行动画") { showMotion.toggle() }
+                            .buttonStyle(.glass)
+                        Text("仅预览头像动作，不调用模型。").font(.caption).foregroundStyle(.secondary)
+                        Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced())
+                    }
                 }
             }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .info ? "查看资料" : "搜索")
                 .navigationBarTitleDisplayMode(.inline)

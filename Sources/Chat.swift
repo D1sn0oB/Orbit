@@ -7,6 +7,7 @@ struct Chat: View {
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
     let preview: (String) -> Void
+    let stopMotion: () -> Void
     @State private var draft = ""
     @State private var lines: [String] = []
     @State private var choices = true
@@ -99,7 +100,13 @@ struct Chat: View {
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+              if bot.animating {
+                WorkLine(bot: bot, preview: !bot.isRunning, end: stopMotion)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+              }
+              HStack(spacing: 10) {
                 TextField("向\(bot.name)提问", text: $draft, axis: .vertical)
                     .focused($typing)
                     .lineLimit(1...5)
@@ -120,6 +127,7 @@ struct Chat: View {
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
+            }.animation(.easeInOut(duration: 0.22), value: bot.animating)
         }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in
             if event.object as? UUID == bot.id { typing = false; panel = nil; query = ""; searching = true }

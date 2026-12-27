@@ -83,7 +83,7 @@ struct Home: View {
     func row(_ bot: Bot) -> some View {
         NavigationLink(value: bot.id) {
             HStack(spacing: 14) {
-                Face(bot: bot)
+                ActivityPortrait(bot: bot, size: 32, active: bot.animating)
                     .overlay(alignment: .bottomTrailing) {
                         if bot.pinned {
                             ZStack {
@@ -186,10 +186,14 @@ struct Home: View {
             }
     }
 
+    private func toggleMotion(_ id: UUID) {
+        guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
+        bots[i].previewMotion.toggle()
+    }
     private func conversation(_ bot: Bot) -> some View {
         Chat(bot: bot, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
-             preview: { excerpts[bot.id] = $0 })
+             preview: { excerpts[bot.id] = $0 }, stopMotion: { toggleMotion(bot.id) })
             .opacity(bot.id == current.id ? 1 : 0)
             .allowsHitTesting(bot.id == current.id)
             .accessibilityHidden(bot.id != current.id)
@@ -208,7 +212,7 @@ struct Home: View {
                   if !visibleBots.isEmpty {
                     ToolbarItem(placement: .principal) {
                         Button { panel = .info } label: {
-                            HStack { Face(bot: current, size: 21); Text(current.name).lineLimit(1) }
+                            HStack { Face(bot: current, size: 28); Text(current.name).lineLimit(1) }
                                 .padding(.horizontal, 12).padding(.vertical, 8)
                                 .glassEffect(.regular.interactive(), in: Capsule())
                         }.buttonStyle(.plain)
@@ -216,6 +220,11 @@ struct Home: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("更多", systemImage: "ellipsis") {
                             Button("查看资料", systemImage: "person.crop.circle") { panel = .info }
+                            if !current.isRunning {
+                                Button(current.previewMotion ? "结束动画预览" : "预览运行动画", systemImage: current.previewMotion ? "stop.circle" : "play.circle") {
+                                    toggleMotion(current.id)
+                                }
+                            }
                             Button("重命名", systemImage: "square.and.pencil") {
                                 renameTarget = current.id
                                 newName = current.name

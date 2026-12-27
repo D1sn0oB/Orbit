@@ -26,6 +26,11 @@ struct Bot: Identifiable {
     var groupName: String? = nil
     var hidden = false
     var unread = false
+    var activeJobs: Set<UUID> = []
+    var progressText = ""
+    var previewMotion = false
+    var animating: Bool { isRunning || previewMotion }
+    var isRunning: Bool { !activeJobs.isEmpty }
     var color: Color { palette[min(max(tint, 0), palette.count - 1)] }
 }
 
@@ -51,8 +56,8 @@ struct AvatarShape: Shape {
         get { contour }
         set { contour = newValue }
     }
-    init(mark: Int) {
-        contour = AvatarVector(values: PortraitSamples.curves[mark])
+    init(mark: Int, front: Bool = false) {
+        contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
     }
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) * 0.5
@@ -79,10 +84,21 @@ struct AvatarShape: Shape {
 }
 
 
-// One shared angled pose for the picker, animated hero and chats.
+// The center of the editor uses a separately sampled front pose.
 private struct FlakeMask: Shape {
+    var front: Bool
     func path(in rect: CGRect) -> Path {
         var p = Path()
+        if front {
+            let rows = PortraitSamples.frontCuts
+            let k = rect.width / 184
+            for i in stride(from: 0, to: rows.count, by: 3) {
+                let y = rect.midY + CGFloat(rows[i] - 96) * k
+                let x = rect.midX + CGFloat(rows[i+1] - 96) * k
+                p.addRect(CGRect(x: x, y: y, width: CGFloat(rows[i+2] - rows[i+1]) * k, height: k))
+            }
+            return p
+        }
         for gap in PortraitSamples.gaps[0] {
             for i in stride(from: 0, to: gap.count - 1, by: 2) {
                 let v = CGPoint(x: rect.midX + CGFloat(gap[i]) * rect.width / 2,
@@ -118,14 +134,16 @@ private struct Eyelid: Shape {
 struct Face: View {
     let bot: Bot
     var size: CGFloat = 29
+    var front = false
     var smile: CGFloat = 0
+    var eyeOpenness: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
-    private var eyeData: [Double] { PortraitSamples.eyes[bot.mark] }
+    private var eyeData: [Double] { front ? PortraitSamples.frontEyes[bot.mark] : PortraitSamples.eyes[bot.mark] }
     private func eye(_ index: Int) -> some View {
         let e = eyeData
         let width = CGFloat(e[index+2]) * size / 2
-        let height = CGFloat(e[index+3]) * size / 2
+        let height = width + (CGFloat(e[index+3]) * size / 2 - width) * eyeOpenness
         return Eyelid(smile: smile)
             .stroke(Color.white, style: StrokeStyle(lineWidth: width, lineCap: .round))
             .frame(width: width, height: height)
@@ -134,14 +152,14 @@ struct Face: View {
     }
     var body: some View {
         ZStack {
-            AvatarShape(mark: bot.mark)
+            AvatarShape(mark: bot.mark, front: front)
                 .fill(bot.color)
                 .overlay {
                     if scheme == .dark && bot.tint == 0 {
-                        AvatarShape(mark: bot.mark).stroke(.white.opacity(0.45),lineWidth: 1)
+                        AvatarShape(mark: bot.mark, front: front).stroke(.white.opacity(0.45),lineWidth: 1)
                     }
                 }
-            FlakeMask().fill(Color.black)
+            FlakeMask(front: front).fill(Color.black)
                 .opacity(bot.mark == 13 ? 1 : 0).blendMode(.destinationOut)
             eye(0)
             eye(5)
@@ -168,22 +186,57 @@ struct PortraitPreview: View {
             smile = s; tilt = angle; lift = y; stretch = k
         }
     }
+    @State private var spread: CGFloat = 1
+    @State private var reveal: CGFloat = 0
+    @State private var entered = false
+    private func bead(_ diameter: CGFloat, _ x: CGFloat, _ y: CGFloat) -> some View {
+        Circle().fill(bot.color).frame(width: diameter, height: diameter)
+            .offset(x: x * spread, y: y * spread)
+    }
     var body: some View {
-        Face(bot: bot, size: 78, smile: smile)
-            .scaleEffect(x: 1 / stretch, y: stretch)
-            .rotationEffect(.degrees(tilt)).offset(y: lift)
+        ZStack {
+            if !reduceMotion && !entered {
+                ZStack {
+                    bead(31, 0, 4)
+                    bead(9, -34, 12)
+                    bead(7, 30, -22)
+                    bead(5, 39, 10)
+                    bead(4, -14, -26)
+                }.scaleEffect(0.32 + spread * 0.68).opacity(1 - Double(reveal))
+            }
+            Face(bot: bot, size: 92, front: true, smile: smile)
+                .scaleEffect(x: 1 / stretch, y: stretch)
+                .rotationEffect(.degrees(tilt)).offset(y: lift)
+                .scaleEffect(reduceMotion ? 1 : 0.14 + 0.86 * reveal)
+                .opacity(reduceMotion ? 1 : min(1, Double(reveal) * 3))
+        }
+        .frame(width: 78, height: 78)
             .task(id: trigger) {
                 guard !reduceMotion else { return }
                 do {
-                    pose(0, 0, 0, 1, duration: 0.18)
-                    try await Task.sleep(for: .milliseconds(880))
+                    if trigger == 0 && !entered {
+                        smile = 1
+                        try await Task.sleep(for: .milliseconds(70))
+                        withAnimation(.easeInOut(duration: 0.32)) { spread = 0 }
+                        try await Task.sleep(for: .milliseconds(305))
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.70)) { reveal = 1 }
+                        try await Task.sleep(for: .milliseconds(350))
+                        entered = true
+                    } else {
+                        if !entered {
+                            entered = true
+                            withAnimation(.easeOut(duration: 0.16)) { reveal = 1 }
+                        }
+                        pose(0, 0, 0, 1, duration: 0.18)
+                        try await Task.sleep(for: .milliseconds(660))
+                    }
                     pose(1, 0, 3, 0.92, duration: 0.18)
                     try await Task.sleep(for: .milliseconds(185))
-                    pose(1, -10, -9, 1.045, duration: 0.24)
+                    pose(1, -14, -9, 1.045, duration: 0.24)
                     try await Task.sleep(for: .milliseconds(240))
                     pose(1, -9, 3, 0.955, duration: 0.19)
                     try await Task.sleep(for: .milliseconds(195))
-                    pose(1, 9, -8, 1.035, duration: 0.23)
+                    pose(1, 17, -8, 1.035, duration: 0.23)
                     try await Task.sleep(for: .milliseconds(235))
                     pose(0, 5, 1, 0.98, duration: 0.16)
                     try await Task.sleep(for: .milliseconds(165))
