@@ -67,3 +67,21 @@ enum OrbitDisk {
         try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
     }
 }
+
+// A sidebar reorder changes only the visible slots of its own section.
+enum OrbitSidebarOrder {
+    static func move<Item: Identifiable>(_ items: inout [Item], source: UUID, target: UUID,
+                                        after: Bool, inScope: (Item) -> Bool) -> Bool where Item.ID == UUID {
+        guard source != target else { return false }
+        let slots = items.indices.filter { inScope(items[$0]) }
+        var ordered = slots.map { items[$0] }
+        guard let start = ordered.firstIndex(where: { $0.id == source }),
+              let end = ordered.firstIndex(where: { $0.id == target }) else { return false }
+        let insertion = end + (after ? 1 : 0) - (start < end ? 1 : 0)
+        guard insertion != start else { return false }
+        let picked = ordered.remove(at: start)
+        ordered.insert(picked, at: insertion)
+        for (index, item) in zip(slots, ordered) { items[index] = item }
+        return true
+    }
+}

@@ -18,7 +18,15 @@ import Foundation
         snapshot.groups[1].name = "改名后的组"
         snapshot.groups[1].collapsed = true
         snapshot.groups.swapAt(0, 1)
-        snapshot.bots.swapAt(0, 1)
+        let scope: (Bot) -> Bool = { $0.groupID == group.id && !$0.hidden && !$0.pinned }
+        let original = snapshot.bots
+        let ordered = original.filter(scope).map(\.id)
+        precondition(OrbitSidebarOrder.move(&snapshot.bots, source: ordered[0], target: ordered[2], after: true, inScope: scope))
+        precondition(Array(snapshot.bots.filter(scope).prefix(3).map(\.id)) == [ordered[1], ordered[2], ordered[0]])
+        for i in original.indices where !scope(original[i]) { precondition(snapshot.bots[i] == original[i]) }
+        precondition(!OrbitSidebarOrder.move(&snapshot.bots, source: ordered[0], target: bots[0].id, after: false, inScope: scope))
+        precondition(OrbitSidebarOrder.move(&snapshot.groups, source: other.id, target: group.id, after: true, inScope: { _ in true }))
+        precondition(snapshot.groups.map(\.id) == [group.id, other.id])
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         try OrbitDisk.save(snapshot, to: url)

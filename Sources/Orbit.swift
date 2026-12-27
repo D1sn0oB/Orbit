@@ -15,6 +15,7 @@ struct Home: View {
     @State private var loaded = false
     @State private var storageWarning: String?
     @State private var manageGroups = false
+    @State private var sortSidebar = false
     private var bots: [Bot] {
         get { workspace.bots }
         nonmutating set { workspace.bots = newValue }
@@ -165,7 +166,7 @@ struct Home: View {
         }
     }
 
-    private var sidebar: some View {
+    private var sidebarList: some View {
             List(selection: $workspace.selected) {
                 Section("已置顶") {
                     ForEach(visibleBots.filter { $0.pinned }) { row($0) }
@@ -193,6 +194,16 @@ struct Home: View {
             }
             .environment(\.defaultMinListRowHeight, 1)
             .listSectionSpacing(6)
+    }
+
+    private var sidebar: some View {
+        Group {
+            if sortSidebar {
+                SidebarSorter(workspace: $workspace, showsHidden: showsHidden, pinnedOnly: pinnedOnly)
+            } else {
+                sidebarList
+            }
+        }
             .navigationSplitViewColumnWidth(min: 225, ideal: 320, max: 390)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -216,8 +227,16 @@ struct Home: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Button { manageGroups = true } label: {
-                    Label("分组管理", systemImage: "folder").frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    Button { manageGroups = true } label: {
+                        Label("分组管理", systemImage: "folder").frame(maxWidth: .infinity)
+                    }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { sortSidebar.toggle() }
+                    } label: {
+                        Label(sortSidebar ? "完成" : "排序", systemImage: sortSidebar ? "checkmark" : "arrow.up.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
                 }.buttonStyle(.glass).padding()
             }
     }

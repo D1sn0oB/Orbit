@@ -9,8 +9,8 @@ settings:
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     INFOPLIST_KEY_UISupportedInterfaceOrientations: 'UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight'
-    MARKETING_VERSION: 0.2.0
-    CURRENT_PROJECT_VERSION: 7
+    MARKETING_VERSION: 0.2.1
+    CURRENT_PROJECT_VERSION: 8
     PRODUCT_BUNDLE_IDENTIFIER: app.local.orbit.ipad
     SUPPORTS_MACCATALYST: NO
 targets:
