@@ -11,10 +11,21 @@ struct PanelView: View {
     @State private var showMotion = false
     @State private var motion = 0
     @State private var query = ""
+    @State private var snowLayout = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    init(kind: Panel, bot: Bot, bots: [Bot], go: @escaping (Bot)->Void, add: @escaping (Bot)->Void) {
+        self.kind = kind; self.bot = bot; self.bots = bots; self.go = go; self.add = add
+        if ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") {
+            _draft = State(initialValue: Bot(name: "", mark: 13, tint: 7))
+            _snowLayout = State(initialValue: true)
+        }
+    }
     @FocusState private var focus: Bool
     var clean: String { draft.name.trimmingCharacters(in:.whitespacesAndNewlines) }
     var body: some View {
-        NavigationStack {
+        Group {
+          if kind == .add { editor } else {
+           NavigationStack {
             Group {
                 switch kind {
                 case .add: editor
@@ -46,7 +57,9 @@ struct PanelView: View {
             }.navigationTitle(kind == .add ? "创建新 Bot" : kind == .info ? "查看资料" : "搜索")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭",systemImage:"xmark") { dismiss() } } }
-        }.presentationBackground(Color(uiColor: .systemGroupedBackground)).presentationCornerRadius(30).presentationDragIndicator(.hidden).presentationSizing(.form)
+           }
+          }
+        }.presentationBackground(Color(red: 247/255, green: 247/255, blue: 247/255)).presentationCornerRadius(30).presentationDragIndicator(.hidden).presentationSizing(.form)
     }
     func jump(_ b: Bot) -> some View {
         Button { go(b) } label: { HStack(spacing:14) { Face(bot:b); Text(b.name); Spacer(); Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }.contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -55,8 +68,7 @@ struct PanelView: View {
         HStack(spacing: 8) {
             ForEach(range, id: \.self) { i in
                 Button {
-                    withAnimation(.spring(response: 0.48, dampingFraction: 0.68)) { draft.mark = i }
-                    motion += 1
+                    choose(i)
                 } label: {
                     Face(bot: Bot(name: "", mark: i, tint: draft.tint), size: 41)
                         .overlay {
@@ -84,58 +96,82 @@ struct PanelView: View {
             }
         }.frame(maxWidth: range.count == 5 ? 425 : 510)
     }
-    var editor: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                PortraitPreview(bot: draft, trigger: motion)
-                    .padding(.top, 6)
-                TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.76, green: 0.76, blue: 0.77)))
-                    .multilineTextAlignment(.center)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
-                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                    .glassEffect(.regular.tint(.white).interactive(), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Color.black.opacity(0.035), lineWidth: 1))
-                VStack(spacing: 8) {
-                    avatarRow(0..<5)
-                    avatarRow(5..<10)
-                    avatarRow(10..<14)
-                }.padding(.vertical, 7)
-                if draft.mark != 13 {
-                    VStack(spacing: 1) {
-                        swatches(0..<6)
-                        swatches(6..<11)
-                    }.padding(.bottom, 13)
-                }
-                Button { var b = draft; b.name = clean; add(b) } label: {
-                    Text("创建")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(clean.isEmpty ? 0.72 : 1))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(clean.isEmpty ? disabledControlColor : .black, in: Capsule())
-                }
-                .buttonStyle(SolidButtonStyle())
-                .disabled(clean.isEmpty)
-                .padding(.top, -1)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 5)
-            .padding(.bottom, 18)
+    private func choose(_ mark: Int) {
+        let crossing = (draft.mark == 13) != (mark == 13)
+        if crossing {
+            var tx = Transaction(animation: nil); tx.disablesAnimations = true
+            withTransaction(tx) { draft.mark = mark }
+            withAnimation(reduced ? nil : .spring(response: 0.38, dampingFraction: 0.90)) { snowLayout = mark == 13 }
+        } else {
+            draft.mark = mark
         }
-        .scrollIndicators(.hidden)
+        motion += 1
     }
 
+    private var nameField: some View {
+        TextField("", text: $draft.name, prompt: Text("为 Bot 取个名字").foregroundStyle(Color(red: 0.77, green: 0.77, blue: 0.78)))
+            .font(.system(size: 22, weight: .semibold))
+            .multilineTextAlignment(.center).foregroundStyle(.primary)
+            .padding(.horizontal, 18).frame(height: 57)
+            .background(.white, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .glassEffect(.regular.tint(.white), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+    }
+
+    private var preview: some View {
+        Group {
+            if draft.mark == 13 {
+                Face(bot: draft, size: 74, front: true)
+                    .transaction { $0.animation = nil; $0.disablesAnimations = true }
+            } else { PortraitPreview(bot: draft, trigger: motion) }
+        }.frame(width: 92, height: 92)
+    }
+
+    private func creatorCanvas(height: CGFloat) -> some View {
+        // P2 canvas is 580 × 660 pt. Header and footer remain anchored.
+        let k = height / 660
+        let y: CGFloat = snowLayout ? 0 : -40 * k
+        return ZStack(alignment: .top) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 21, weight: .regular))
+                        .frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("关闭")
+                Spacer()
+            }.padding(.horizontal, 10).offset(y: 10)
+            Text("创建新 Bot").font(.system(size: 17, weight: .semibold)).offset(y: 23)
+            preview.offset(y: 113 * k + y)
+            nameField.padding(.horizontal, 18).offset(y: 258 * k + y)
+            VStack(spacing: 8) {
+                avatarRow(0..<5); avatarRow(5..<10); avatarRow(10..<14)
+            }.offset(y: 347 * k + y)
+            if !snowLayout {
+                VStack(spacing: 1) { swatches(0..<6); swatches(6..<11) }
+                    .padding(.horizontal, 25).offset(y: 503 * k - 34 * k)
+                    .transition(.opacity)
+            }
+            Button { var b = draft; b.name = clean; add(b) } label: {
+                Text("创建").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white.opacity(clean.isEmpty ? 0.75 : 1))
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(clean.isEmpty ? disabledControlColor : .black, in: Capsule())
+            }.buttonStyle(SolidButtonStyle()).disabled(clean.isEmpty)
+             .padding(.horizontal, 18).offset(y: height - 66)
+        }.frame(height: height, alignment: .top).frame(maxWidth: .infinity)
+    }
+
+    var editor: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                creatorCanvas(height: max(geometry.size.height, 620))
+            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Color(red: 247.0/255, green: 247.0/255, blue: 247.0/255))
+    }
 }
 
 private struct AvatarPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.84 : 1)
-            .animation(.spring(response: 0.24, dampingFraction: 0.52), value: configuration.isPressed)
+        configuration.label.scaleEffect(configuration.isPressed ? 0.93 : 1)
+            .animation(reduced ? nil : .spring(response: 0.25, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }

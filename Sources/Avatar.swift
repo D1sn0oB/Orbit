@@ -3,7 +3,7 @@ import SwiftUI
 let palette: [Color] = [
     Color(red: 0.000, green: 0.000, blue: 0.000),
     Color(red: 0.576, green: 0.392, blue: 0.224),
-    Color(red: 194.0/255.0, green: 29.0/255.0, blue: 46.0/255.0),
+    Color(red: 1.0, green: 38.0/255.0, blue: 60.0/255.0),
     Color(red: 1.000, green: 0.404, blue: 0.000),
     Color(red: 1.000, green: 0.596, blue: 0.000),
     Color(red: 0.000, green: 0.788, blue: 0.447),
@@ -31,6 +31,7 @@ struct Bot: Identifiable {
     var previewMotion = false
     var animating: Bool { isRunning || previewMotion }
     var isRunning: Bool { !activeJobs.isEmpty }
+    var themeColor: Color { tint == 2 && mark != 13 ? Color(red: 194.0/255.0, green: 29.0/255.0, blue: 46.0/255.0) : color }
     var color: Color {
         mark == 13 ? Color(red: 143.0/255.0, green: 168.0/255.0, blue: 200.0/255.0) : palette[min(max(tint, 0), palette.count - 1)]
     }
@@ -63,11 +64,10 @@ struct AvatarShape: Shape {
     init(mark: Int, front: Bool = false) {
         self.mark = mark
         self.front = front
-        contour = AvatarVector(values: mark == 13
-            ? (front ? SnowflakeData.frontContour : PortraitSamples.curves[mark])
-            : (front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark]))
+        contour = AvatarVector(values: front ? PortraitSamples.fronts[mark] : PortraitSamples.curves[mark])
     }
     func path(in rect: CGRect) -> Path {
+        if mark == 13 { return SnowflakeShape(front: front).path(in: rect) }
         let scale = min(rect.width, rect.height) * 0.5
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let points = contour.values.enumerated().map { index, value -> CGPoint in
@@ -87,24 +87,6 @@ struct AvatarShape: Shape {
             path.addQuadCurve(to: midpoint(current, next), control: current)
         }
         path.closeSubpath()
-        if mark == 13 {
-            let loops = front ? SnowflakeData.front : PortraitSamples.gaps[0].map { raw in
-                stride(from: 0, to: raw.count, by: 2).map { i in
-                    [Double(raw[i]) / 10000.0, Double(raw[i + 1]) / 10000.0]
-                }
-            }
-            let cutouts = front ? Array(loops.dropFirst()) : loops
-            for loop in cutouts {
-                guard let first = loop.first else { continue }
-                path.move(to: CGPoint(x: center.x + CGFloat(first[0]) * min(rect.width, rect.height),
-                                      y: center.y + CGFloat(first[1]) * min(rect.width, rect.height)))
-                for point in loop.dropFirst() {
-                    path.addLine(to: CGPoint(x: center.x + CGFloat(point[0]) * min(rect.width, rect.height),
-                                             y: center.y + CGFloat(point[1]) * min(rect.width, rect.height)))
-                }
-                path.closeSubpath()
-            }
-        }
         return path
     }
 }
@@ -203,7 +185,7 @@ struct PortraitPreview: View {
                     bead(4, -14, -26)
                 }.scaleEffect(0.32 + spread * 0.68).opacity(1 - Double(reveal))
             }
-            Face(bot: bot, size: 92, front: true, smile: smile)
+            Face(bot: bot, size: 78, front: true, smile: smile)
                 .scaleEffect(x: 1 / stretch, y: stretch)
                 .rotationEffect(.degrees(tilt)).offset(y: lift)
                 .scaleEffect(reduceMotion ? 1 : 0.14 + 0.86 * reveal)

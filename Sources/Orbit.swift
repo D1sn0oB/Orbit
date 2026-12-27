@@ -98,6 +98,7 @@ struct Home: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
+        .buttonStyle(SidebarPressStyle())
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .contextMenu {
             Button(bot.unread ? "标为已读" : "标为未读", systemImage: "bubble.left") { setUnread(bot) }
@@ -179,19 +180,23 @@ struct Home: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Label("本地演示 · 0.1.3", systemImage: "person.crop.circle")
+                Label("本地演示 · 0.1.4", systemImage: "person.crop.circle")
                     .foregroundStyle(.secondary).padding()
             }
     }
 
+    private func stopMotion(_ id: UUID) {
+        guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
+        bots[i].previewMotion = false
+    }
     private func toggleMotion(_ id: UUID) {
         guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
         bots[i].previewMotion.toggle()
     }
     private func conversation(_ bot: Bot) -> some View {
-        Chat(bot: bot, peers: partners(bot), panel: $panel,
+        Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
-             preview: { excerpts[bot.id] = $0 }, stopMotion: { toggleMotion(bot.id) })
+             preview: { excerpts[bot.id] = $0 }, stopMotion: { stopMotion(bot.id) })
             .opacity(bot.id == current.id ? 1 : 0)
             .allowsHitTesting(bot.id == current.id)
             .accessibilityHidden(bot.id != current.id)
@@ -245,7 +250,14 @@ struct Home: View {
 
     var body: some View {
         NavigationSplitView { sidebar } detail: { detail }
-        .onAppear { if selected == nil { selected = bots.dropFirst().first?.id ?? bots.first?.id } }
+        .onAppear {
+            if selected == nil { selected = bots.dropFirst().first?.id ?? bots.first?.id }
+            if ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") {
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { panel = .add }
+            }
+        }
         .onChange(of: selected) { _, id in
             threadTarget = nil
             if let id {
@@ -365,5 +377,14 @@ struct PinBadge: View {
             .frame(width: size, height: size)
             .background(Color(red: 1, green: 0.596, blue: 0), in: Circle())
             .accessibilityLabel("已置顶")
+    }
+}
+
+private struct SidebarPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(reduced ? nil : .spring(response: 0.25, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }

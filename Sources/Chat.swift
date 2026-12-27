@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Chat: View {
     let bot: Bot
+    let isSelected: Bool
     let peers: [Bot]
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
@@ -23,7 +24,7 @@ struct Chat: View {
     func bubble(_ text: String, mine: Bool = false) -> some View {
         Text(text).textSelection(.enabled).lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
             .foregroundStyle(mine && bot.tint != 0 ? Color.white : Color.primary)
-            .background(mine ? bot.color.opacity(bot.tint == 0 ? 0.13 : 1) : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
+            .background(mine ? bot.themeColor.opacity(bot.tint == 0 ? 0.13 : 1) : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
             .frame(maxWidth:760,alignment:mine ? .trailing : .leading)
             .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
     }
@@ -81,7 +82,7 @@ struct Chat: View {
                                     Button { send(options[i]) } label: {
                                         HStack(alignment:.top,spacing:13) {
                                             Text(String(UnicodeScalar(65+i)!)).font(.caption.weight(.semibold)).foregroundStyle(.white)
-                                                .frame(width:27,height:27).background(bot.color,in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                                                .frame(width:27,height:27).background(bot.themeColor,in:RoundedRectangle(cornerRadius:8,style:.continuous))
                                             Text(options[i]).font(.body).foregroundStyle(.primary).multilineTextAlignment(.leading)
                                             Spacer(minLength:0)
                                             Image(systemName:"arrow.up.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).padding(.top,5)
@@ -113,6 +114,7 @@ struct Chat: View {
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
         }
         .safeAreaInset(edge: .bottom) {
+            if isSelected {
             VStack(alignment: .leading, spacing: 6) {
               if bot.animating {
                 WorkLine(bot: bot, preview: !bot.isRunning, end: stopMotion)
@@ -132,7 +134,7 @@ struct Chat: View {
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
-                        .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.color, in: Circle())
+                        .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.themeColor, in: Circle())
                 }
                 .buttonStyle(SolidButtonStyle())
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -141,6 +143,7 @@ struct Chat: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
             }.animation(.easeInOut(duration: 0.22), value: bot.animating)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in
             if event.object as? UUID == bot.id { typing = false; panel = nil; query = ""; searching = true }
