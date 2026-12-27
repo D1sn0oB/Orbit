@@ -23,6 +23,8 @@ struct Home: View {
     ]
     @State private var selected: UUID?
     @State private var panel: Panel?
+    @State private var creatorMark = 0
+    @State private var creatorTint = 0
     @State private var pinnedOnly = false
     @State private var showsHidden = false
     @State private var rename = false
@@ -176,11 +178,17 @@ struct Home: View {
                     } label: {
                         Label("筛选", systemImage: pinnedOnly ? "star.fill" : "line.3.horizontal.decrease")
                     }
-                    Button("添加", systemImage: "plus") { panel = .add }
+                    Button("添加", systemImage: "plus") {
+                        let previousMark = creatorMark
+                        let previousTint = creatorTint
+                        creatorMark = (0..<13).filter { $0 != previousMark }.randomElement() ?? 0
+                        creatorTint = palette.indices.filter { $0 != previousTint }.randomElement() ?? 0
+                        panel = .add
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Label("本地演示 · 0.1.4", systemImage: "person.crop.circle")
+                Label("本地演示 · 0.1.5", systemImage: "person.crop.circle")
                     .foregroundStyle(.secondary).padding()
             }
     }
@@ -302,6 +310,8 @@ struct Home: View {
                 kind: item,
                 bot: current,
                 bots: searchBots,
+                initialMark: creatorMark,
+                initialTint: creatorTint,
                 go: go,
                 add: { bot in
                     var fresh = bot

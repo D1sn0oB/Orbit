@@ -21,4 +21,4 @@ xcrun simctl install "$DEVICE_ID" .sim/Build/Products/Debug-iphonesimulator/Orbi
 xcrun simctl launch "$DEVICE_ID" app.local.orbit.ipad --snapshot-snowflake
 sleep 6
 mkdir -p snapshots
-xcrun simctl io "$DEVICE_ID" screenshot snapshots/Orbit-0.1.4-snowflake.png
+xcrun simctl io "$DEVICE_ID" screenshot snapshots/Orbit-0.1.5-snowflake.png

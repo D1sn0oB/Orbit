@@ -185,7 +185,7 @@ struct PortraitPreview: View {
                     bead(4, -14, -26)
                 }.scaleEffect(0.32 + spread * 0.68).opacity(1 - Double(reveal))
             }
-            Face(bot: bot, size: 78, front: true, smile: smile)
+            Face(bot: bot, size: 91, front: true, smile: smile)
                 .scaleEffect(x: 1 / stretch, y: stretch)
                 .rotationEffect(.degrees(tilt)).offset(y: lift)
                 .scaleEffect(reduceMotion ? 1 : 0.14 + 0.86 * reveal)
@@ -197,11 +197,11 @@ struct PortraitPreview: View {
                 do {
                     if trigger == 0 && !entered {
                         smile = 1
-                        try await Task.sleep(for: .milliseconds(70))
-                        withAnimation(.easeInOut(duration: 0.32)) { spread = 0 }
-                        try await Task.sleep(for: .milliseconds(305))
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.70)) { reveal = 1 }
-                        try await Task.sleep(for: .milliseconds(350))
+                        try await Task.sleep(for: .milliseconds(35))
+                        withAnimation(.easeInOut(duration: 0.26)) { spread = 0 }
+                        try await Task.sleep(for: .milliseconds(205))
+                        withAnimation(.spring(response: 0.39, dampingFraction: 0.66)) { reveal = 1 }
+                        try await Task.sleep(for: .milliseconds(245))
                         entered = true
                     } else {
                         if !entered {
@@ -209,15 +209,15 @@ struct PortraitPreview: View {
                             withAnimation(.easeOut(duration: 0.16)) { reveal = 1 }
                         }
                         pose(0, 0, 0, 1, duration: 0.18)
-                        try await Task.sleep(for: .milliseconds(660))
+                        try await Task.sleep(for: .milliseconds(360))
                     }
                     pose(1, 0, 3, 0.92, duration: 0.18)
                     try await Task.sleep(for: .milliseconds(185))
-                    pose(1, -14, -9, 1.045, duration: 0.24)
+                    pose(1, -14, -11, 1.045, duration: 0.24)
                     try await Task.sleep(for: .milliseconds(240))
                     pose(1, -9, 3, 0.955, duration: 0.19)
                     try await Task.sleep(for: .milliseconds(195))
-                    pose(1, 17, -8, 1.035, duration: 0.23)
+                    pose(1, 17, -10, 1.035, duration: 0.23)
                     try await Task.sleep(for: .milliseconds(235))
                     pose(0, 5, 1, 0.98, duration: 0.16)
                     try await Task.sleep(for: .milliseconds(165))

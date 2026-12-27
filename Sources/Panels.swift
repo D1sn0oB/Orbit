@@ -13,11 +13,13 @@ struct PanelView: View {
     @State private var query = ""
     @State private var snowLayout = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    init(kind: Panel, bot: Bot, bots: [Bot], go: @escaping (Bot)->Void, add: @escaping (Bot)->Void) {
+    init(kind: Panel, bot: Bot, bots: [Bot], initialMark: Int, initialTint: Int, go: @escaping (Bot)->Void, add: @escaping (Bot)->Void) {
         self.kind = kind; self.bot = bot; self.bots = bots; self.go = go; self.add = add
         if ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") {
             _draft = State(initialValue: Bot(name: "", mark: 13, tint: 7))
             _snowLayout = State(initialValue: true)
+        } else if kind == .add {
+            _draft = State(initialValue: Bot(name: "", mark: initialMark, tint: initialTint))
         }
     }
     @FocusState private var focus: Bool
@@ -105,12 +107,15 @@ struct PanelView: View {
         let crossing = (draft.mark == 13) != (mark == 13)
         if crossing {
             var tx = Transaction(animation: nil); tx.disablesAnimations = true
-            withTransaction(tx) { draft.mark = mark }
-            withAnimation(reduced ? nil : .spring(response: 0.38, dampingFraction: 0.90)) { snowLayout = mark == 13 }
+            withTransaction(tx) {
+                if draft.mark != 13 { lastOrdinary = draft.mark }
+                draft.mark = mark
+            }
+            withAnimation(reduced ? nil : .spring(response: 0.35, dampingFraction: 0.88)) { snowLayout = mark == 13 }
         } else {
             draft.mark = mark
         }
-        motion += 1
+        if mark != 13 { motion += 1 }
     }
 
     private var nameField: some View {
@@ -122,13 +127,16 @@ struct PanelView: View {
             .glassEffect(.regular.tint(.white), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
     }
 
+    @State private var lastOrdinary = 0
     private var preview: some View {
-        Group {
-            if draft.mark == 13 {
-                Face(bot: draft, size: 74, front: true)
-                    .transaction { $0.animation = nil; $0.disablesAnimations = true }
-            } else { PortraitPreview(bot: draft, trigger: motion) }
-        }.frame(width: 92, height: 92)
+        var ordinary = draft
+        if draft.mark == 13 { ordinary.mark = lastOrdinary }
+        return ZStack {
+            PortraitPreview(bot: ordinary, trigger: motion)
+                .opacity(draft.mark == 13 ? 0 : 1)
+            Face(bot: Bot(name: "", mark: 13, tint: 7), size: 78, front: true)
+                .opacity(draft.mark == 13 ? 1 : 0)
+        }.frame(width: 92, height: 92).allowsHitTesting(false)
     }
 
     private func creatorCanvas(height: CGFloat) -> some View {
@@ -149,11 +157,11 @@ struct PanelView: View {
             VStack(spacing: 8) {
                 avatarRow(0..<5); avatarRow(5..<10); avatarRow(10..<14)
             }.offset(y: 347 * k + y)
-            if !snowLayout {
-                VStack(spacing: 1) { swatches(0..<6); swatches(6..<11) }
+            VStack(spacing: 1) { swatches(0..<6); swatches(6..<11) }
                     .padding(.horizontal, 25).offset(y: 503 * k - 34 * k)
-                    .transition(.opacity)
-            }
+                    .opacity(snowLayout ? 0 : 1)
+                    .allowsHitTesting(!snowLayout)
+                    .accessibilityHidden(snowLayout)
             Button { var b = draft; b.name = clean; add(b) } label: {
                 Text("创建").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white.opacity(clean.isEmpty ? 0.75 : 1))
                     .frame(maxWidth: .infinity).frame(height: 48)

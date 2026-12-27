@@ -62,7 +62,6 @@ struct ThreadReader: View {
                 Text(sender.displayName(in: [owner,peer])).font(.caption).foregroundStyle(.secondary).padding(.leading, 12)
                 Text(text).lineSpacing(4).textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             }
         }.frame(maxWidth: 640, alignment: .leading)
     }
@@ -74,6 +73,7 @@ struct ThreadReader: View {
                 message(peer, text: sample.1)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
@@ -84,7 +84,7 @@ struct ThreadReader: View {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: -6) {
                     Face(bot: owner,size: 27)
-                    Face(bot: peer,size: 27).background(.background, in: Circle())
+                    Face(bot: peer,size: 27)
                 }.padding(.horizontal, 6).accessibilityElement(children: .ignore).accessibilityLabel("\(owner.name) 与 \(peer.name)")
             }
         }
