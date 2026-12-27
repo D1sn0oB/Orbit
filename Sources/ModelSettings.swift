@@ -31,7 +31,7 @@ struct ModelSettings: View {
                         }
                     }
                     if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                } header: { Text("\(bot.name) · 独立 API") } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。") }
+                } header: { Text("\(bot.name) · 独立 API") } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。首次保存会发送一次模型请求生成开场，占用此 Bot 的本机请求次数，也可能由服务商计费。") }
                 Section {
                     Stepper("每日最多 \(config.dailyCalls) 次请求", value: $config.dailyCalls, in: 1...500)
                     Stepper("单次输出上限：\(config.maxOutput) Token", value: $config.maxOutput, in: 128...8192, step: 128)
@@ -43,7 +43,7 @@ struct ModelSettings: View {
             .navigationTitle("API 配置")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存", action: commit).disabled(task != nil) }
+                ToolbarItem(placement: .confirmationAction) { Button(bot.modelConfiguration == nil ? "保存并打招呼" : "保存", action: commit).disabled(task != nil) }
             }
         }.presentationSizing(.form)
         .onAppear {

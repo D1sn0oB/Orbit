@@ -16,6 +16,7 @@ struct Home: View {
     @State private var storageWarning: String?
     @State private var manageGroups = false
     @State private var modelTarget: Bot?
+    @State private var welcomeTarget: UUID?
     @State private var sortSidebar = false
     private var bots: [Bot] {
         get { workspace.bots }
@@ -112,7 +113,7 @@ struct Home: View {
     func row(_ bot: Bot) -> some View {
         NavigationLink(value: bot.id) {
             HStack(spacing: 14) {
-                ActivityPortrait(bot: bot, size: 32, active: bot.animating)
+                ActivityPortrait(bot: bot, size: 32, active: bot.isRunning)
                     .overlay(alignment: .bottomTrailing) {
                         if bot.pinned {
                             PinBadge(size: 15).offset(x: 3, y: 3).zIndex(2)
@@ -243,18 +244,14 @@ struct Home: View {
             }
     }
 
-    private func stopMotion(_ id: UUID) {
-        guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
-        bots[i].previewMotion = false
-    }
-    private func toggleMotion(_ id: UUID) {
-        guard let i = bots.firstIndex(where: { $0.id == id }) else { return }
-        bots[i].previewMotion.toggle()
-    }
-    private func beginModel(_ id: UUID, text: String) throws -> ModelRun {
+    private func beginModel(_ id: UUID, text: String?) throws -> ModelRun {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
               let config = workspace.bots[i].modelConfiguration else { throw ModelIssue("请先配置此 Bot 的 API。") }
         guard !workspace.bots[i].isRunning else { throw ModelIssue("此 Bot 正在回复。") }
+        let welcome = text == nil
+        if welcome && (workspace.bots[i].welcomeAttempted == true || !workspace.bots[i].modelHistory.isEmpty) {
+            throw ModelIssue("此 Bot 已发起过开场或已有对话。")
+        }
         var usage = workspace.bots[i].usage?.today ?? ModelUsage()
         guard usage.calls < config.dailyCalls else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
         guard let key = try ModelKeychain.read(id) else { throw ModelIssue("钥匙串里没有此 Bot 的 Key，请重新配置。") }
@@ -262,22 +259,41 @@ struct Home: View {
         var staged = workspace
         let job = UUID()
         usage.calls += 1; usage.unreported += 1
-        let history = staged.bots[i].modelHistory + [ModelMessage(role: "user", content: text)]
-        staged.bots[i].aiHistory = history
+        var history = staged.bots[i].modelHistory
+        if let text {
+            history.append(ModelMessage(role: "user", content: text))
+            staged.bots[i].aiHistory = history
+        } else { staged.bots[i].welcomeAttempted = true }
         staged.bots[i].usage = usage
         staged.bots[i].activeJobs.insert(job)
-        staged.bots[i].progressText = "等待模型回复"
+        staged.bots[i].progressText = "正在连接模型"
         do { try OrbitDisk.save(staged, to: storageURL) }
         catch { throw ModelIssue("无法保存本机用量，未发送请求。") }
         workspace = staged
-        return ModelRun(config: config, key: key, messages: Array(history.suffix(31)), job: job)
+        let bot = staged.bots[i]
+        var context = [bot.orbitContext(model: config.model)]
+        if welcome {
+            let group = staged.groups.first { $0.id == bot.groupID }?.name
+            let scope = group.map { String(reflecting: $0) } ?? "未分组"
+            context.append(ModelMessage(role: "user", content: """
+            这是 Orbit 发出的首次开场请求，不是用户输入的消息。请先根据下列真实信息了解处境，再用一两句话主动自我介绍并请用户指定第一项任务。
+            当前分组：\(scope)；此 Bot 今日在本机发起的对话请求（含本次开场）：\(usage.calls)。尚无此 Bot 的对话历史。用户资料、任务进度和供应商余额未提供。不要声称已经读取这些数据，也不要把本机请求次数说成账户额度。
+            """))
+        } else { context += history.suffix(31) }
+        return ModelRun(config: config, key: key, messages: context, job: job)
+    }
+
+    private func updateModelStatus(_ id: UUID, job: UUID, text: String) {
+        guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
+              workspace.bots[i].activeJobs.contains(job), workspace.bots[i].progressText != text else { return }
+        workspace.bots[i].progressText = text
     }
 
     private func finishModel(_ id: UUID, job: UUID, reply: String, tokens: Int?) {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }), workspace.bots[i].activeJobs.contains(job) else { return }
         workspace.bots[i].activeJobs.remove(job)
         workspace.bots[i].progressText = ""
-        if !reply.isEmpty { workspace.bots[i].aiHistory?.append(ModelMessage(role: "assistant", content: reply)) }
+        if !reply.isEmpty { workspace.bots[i].aiHistory = workspace.bots[i].modelHistory + [ModelMessage(role: "assistant", content: reply)] }
         if let tokens, tokens >= 0, var usage = workspace.bots[i].usage, Calendar.current.isDateInToday(usage.day) {
             usage.reportedTokens += min(tokens, 10_000_000)
             usage.unreported = max(0, usage.unreported - 1)
@@ -288,7 +304,10 @@ struct Home: View {
     private func conversation(_ bot: Bot) -> some View {
         Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
-             stopMotion: { stopMotion(bot.id) }, configure: { modelTarget = bot },
+             configure: { modelTarget = bot },
+             shouldWelcome: welcomeTarget == bot.id,
+             consumeWelcome: { if welcomeTarget == bot.id { welcomeTarget = nil } },
+             progress: { updateModelStatus(bot.id, job: $0, text: $1) },
              begin: { try beginModel(bot.id, text: $0) },
              finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2) },
              lines: Binding(get: { workspace.messages[bot.id] ?? [] }, set: { workspace.messages[bot.id] = $0 }))
@@ -319,11 +338,6 @@ struct Home: View {
                         Menu("更多", systemImage: "ellipsis") {
                             Button("查看资料", systemImage: "person.crop.circle") { panel = .info }
                             Button("API 配置", systemImage: "key") { modelTarget = current }.disabled(current.isRunning)
-                            if !current.isRunning {
-                                Button(current.previewMotion ? "结束动画预览" : "预览运行动画", systemImage: current.previewMotion ? "stop.circle" : "play.circle") {
-                                    toggleMotion(current.id)
-                                }
-                            }
                             Button("重命名", systemImage: "square.and.pencil") {
                                 renameTarget = current.id
                                 newName = current.name
@@ -406,7 +420,11 @@ struct Home: View {
         }
         .sheet(item: $modelTarget) { bot in
             ModelSettings(bot: bot) { config in
-                if let i = bots.firstIndex(where: { $0.id == bot.id }) { bots[i].modelConfiguration = config }
+                if let i = bots.firstIndex(where: { $0.id == bot.id }) {
+                    let first = bots[i].modelConfiguration == nil && bots[i].modelHistory.isEmpty && bots[i].welcomeAttempted != true
+                    bots[i].modelConfiguration = config
+                    if first { welcomeTarget = bot.id }
+                }
             }
         }
         .sheet(item: $panel) { item in

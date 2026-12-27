@@ -6,7 +6,7 @@ import FoundationNetworking
 enum ModelClient {
     enum Failure: LocalizedError, Equatable {
         case invalidBaseURL, invalidKey, invalidChat, encoding, redirect, authorization
-        case endpoint, rateLimited, serviceUnavailable, rejected, connection, timedOut
+        case endpoint, rateLimited, serviceUnavailable, rejected, connection, timedOut, networkLost, tls
         case invalidResponse, invalidStream, interruptedStream, providerError
         case streamingUnavailable
 
@@ -22,11 +22,13 @@ enum ModelClient {
             case .rateLimited: return "The service rate limit was reached. Try again later."
             case .serviceUnavailable: return "The model service is temporarily unavailable."
             case .rejected: return "The service rejected the request. Check the model and provider settings."
-            case .connection: return "Could not connect securely to the model service."
-            case .timedOut: return "The connection to the model service timed out."
+            case .connection: return "无法连接模型服务，请检查网络或 API 地址。"
+            case .networkLost: return "模型回复过程中连接中断，已保留收到的内容。"
+            case .tls: return "TLS 安全连接失败，请检查 API 地址、证书或网络设置。"
+            case .timedOut: return "连接模型服务超时。"
             case .invalidResponse: return "The service did not return the expected response."
             case .invalidStream: return "The service returned an invalid chat stream."
-            case .interruptedStream: return "The chat stream ended before completion."
+            case .interruptedStream: return "模型回复提前中断，未收到结束标记。"
             case .providerError: return "The service reported an error during streaming."
             case .streamingUnavailable: return "Streaming is not available on this platform."
             }
@@ -63,6 +65,7 @@ enum ModelClient {
     /// Enable includeUsage only for providers that accept OpenAI stream_options. Never retries a POST.
     static func stream(
         config: ModelConfiguration, key: String, messages: [ModelMessage], includeUsage: Bool,
+        onConnected: @MainActor () -> Void = {},
         onText: @MainActor (String) -> Void
     ) async throws -> Int? {
         #if canImport(Darwin)
@@ -87,6 +90,7 @@ enum ModelClient {
             guard response.mimeType?.lowercased() == "text/event-stream" else {
                 throw Failure.invalidStream
             }
+            await MainActor.run { onConnected() }
             return try await consumeSSE(bytes, onText: onText)
         } catch {
             throw safeError(error)
@@ -152,7 +156,15 @@ enum ModelClient {
             return CancellationError()
         }
         if let failure = error as? Failure { return failure }
-        if (error as? URLError)?.code == .timedOut { return Failure.timedOut }
+        if let code = (error as? URLError)?.code {
+            switch code {
+            case .timedOut: return Failure.timedOut
+            case .networkConnectionLost: return Failure.networkLost
+            case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid: return Failure.tls
+            default: break
+            }
+        }
         return Failure.connection
     }
 

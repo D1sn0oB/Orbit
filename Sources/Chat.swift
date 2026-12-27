@@ -7,9 +7,11 @@ struct Chat: View {
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
-    let stopMotion: () -> Void
+    let progress: (UUID, String) -> Void
     let configure: () -> Void
-    let begin: (String) throws -> ModelRun
+    let shouldWelcome: Bool
+    let consumeWelcome: () -> Void
+    let begin: (String?) throws -> ModelRun
     let finish: (UUID, String, Int?) -> Void
     @State private var request: Task<Void, Never>?
     @State private var incoming = ""
@@ -38,19 +40,32 @@ struct Chat: View {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard bot.modelConfiguration != nil else { configure(); return }
+        start(text)
+    }
+    private func start(_ text: String?) {
         do {
             let run = try begin(text)
-            draft = ""; choices = false; incoming = ""; feedback = ""
+            if text != nil { draft = "" }
+            choices = false; incoming = ""; feedback = ""
             request = Task { @MainActor in
                 var usage: Int? = nil
+                var reply = OrbitPublicReply()
                 do {
-                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages) { delta in
-                        incoming += delta
+                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false,
+                                                        onConnected: { progress(run.job, "模型已连接，等待首段回复") }) { delta in
+                        let part = reply.push(delta)
+                        if let status = part.status { progress(run.job, status) }
+                        if !part.text.isEmpty {
+                            if incoming.isEmpty { progress(run.job, "正在输出回复") }
+                            incoming += part.text
+                        }
                     }
                     if Task.isCancelled { feedback = "已停止生成。" }
+                    else if incoming.isEmpty { feedback = "模型未返回正文。" }
                 } catch {
                     feedback = Task.isCancelled ? "已停止生成。" : error.localizedDescription
                 }
+                incoming += reply.drain()
                 finish(run.job, incoming, usage)
                 incoming = ""; request = nil
             }
@@ -152,8 +167,8 @@ struct Chat: View {
         .safeAreaInset(edge: .bottom) {
             if isSelected {
             VStack(alignment: .leading, spacing: 6) {
-              if bot.animating {
-                WorkLine(bot: bot, preview: !bot.isRunning, end: stopMotion)
+              if bot.isRunning {
+                WorkLine(bot: bot)
                     .padding(.horizontal, 16)
                     .transition(.opacity)
               }
@@ -178,8 +193,11 @@ struct Chat: View {
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
-            }.animation(.easeInOut(duration: 0.22), value: bot.animating)
+            }.animation(.easeInOut(duration: 0.22), value: bot.isRunning)
             }
+        }
+        .onChange(of: shouldWelcome, initial: true) { _, requested in
+            if requested { consumeWelcome(); start(nil) }
         }
         .onDisappear { request?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in

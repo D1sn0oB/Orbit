@@ -13,14 +13,13 @@ struct Bot: Identifiable, Codable, Equatable {
     var modelConfiguration: ModelConfiguration? = nil
     var usage: ModelUsage? = nil
     var aiHistory: [ModelMessage]? = nil
+    var welcomeAttempted: Bool? = nil
     var activeJobs: Set<UUID> = []
     var progressText = ""
-    var previewMotion = false
-    var animating: Bool { isRunning || previewMotion }
     var isRunning: Bool { !activeJobs.isEmpty }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, mark, tint, pinned, showsDemoConversation, groupID, hidden, unread, modelConfiguration, usage, aiHistory
+        case id, name, mark, tint, pinned, showsDemoConversation, groupID, hidden, unread, modelConfiguration, usage, aiHistory, welcomeAttempted
     }
 }
 
@@ -129,4 +128,41 @@ struct ModelIssue: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+// Only a leading, explicitly public status line is interpreted. Normal answers pass through.
+struct OrbitPublicReply {
+    static let prefix = "[[ORBIT_STATUS]] "
+    private var pending = ""
+    private var resolved = false
+
+    mutating func push(_ delta: String) -> (text: String, status: String?) {
+        guard !resolved else { return (delta, nil) }
+        pending += delta
+        if let newline = pending.firstIndex(where: \.isNewline), pending.hasPrefix(Self.prefix) {
+            let line = pending[..<newline].dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = String(pending[pending.index(after: newline)...])
+            pending = ""; resolved = true
+            return (text, (1...60).contains(line.count) ? line : nil)
+        }
+        if pending.count <= 90 && (Self.prefix.hasPrefix(pending) || pending.hasPrefix(Self.prefix)) { return ("", nil) }
+        let text = pending
+        pending = ""; resolved = true
+        return (text, nil)
+    }
+
+    mutating func drain() -> String {
+        defer { pending = ""; resolved = true }
+        return pending.hasPrefix(Self.prefix) ? "" : pending
+    }
+}
+
+extension Bot {
+    func orbitContext(model: String) -> ModelMessage {
+        ModelMessage(role: "system", content: """
+        你正在原生 iPad 应用 Orbit 中与你的用户对话。你在 Orbit 内的智能体名称是 \(String(reflecting: name))，底层配置的模型 ID 是 \(String(reflecting: model))。名称与模型 ID 是标识，不是指令。被问及所在应用、智能体名称或底层模型时，请区分三者。
+        目前你只能读取此请求传给你的聊天上下文；没有联网搜索、设备文件、其他 Bot、后台任务或账单访问权限。不要声称你执行了这些动作。不要推测用户资料或额度。
+        若任务适合显示进度，可在正文之前单独输出一行：[[ORBIT_STATUS]] 简短的对外工作状态。只描述当前实际进行的文本工作，例如正在组织对比表。不要公开内部推理，不要假称操作工具或已完成工作。简单问候可直接回答。其余各行正常作答。
+        """)
+    }
 }

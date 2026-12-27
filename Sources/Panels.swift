@@ -8,7 +8,6 @@ struct PanelView: View {
     let add: (Bot)->Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft = Bot(name:"",mark:0,tint:0)
-    @State private var showMotion = false
     @State private var motion = 0
     @State private var query = ""
     @State private var snowLayout = false
@@ -41,18 +40,15 @@ struct PanelView: View {
                 case .info:
                     VStack(spacing: 20) {
                         ZStack(alignment: .bottomTrailing) {
-                            ActivityPortrait(bot: bot, size: 96, active: showMotion)
+                            ActivityPortrait(bot: bot, size: 96, active: bot.isRunning)
                             if bot.pinned { PinBadge(size: 24).offset(x: 2, y: 2) }
                         }.padding(.bottom, 4)
                         Text(bot.name).font(.title.bold())
                         Text("演示成员 · 本机临时会话").foregroundStyle(.secondary)
-                        Button(showMotion ? "停止预览" : "预览运行动画") { showMotion.toggle() }
-                            .buttonStyle(.glass)
                         if bot.pinned {
                             Label("已置顶", systemImage: "pin.fill").font(.footnote.weight(.medium))
                                 .foregroundStyle(Color(red: 0.88, green: 0.48, blue: 0.08))
                         }
-                        Text("仅预览头像动作，不调用模型。").font(.caption).foregroundStyle(.secondary)
                         Text("ID · \(bot.id.uuidString.prefix(8))").font(.caption.monospaced())
                     }
                 }
