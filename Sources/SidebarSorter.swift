@@ -76,7 +76,7 @@ struct SidebarSorter: View {
         let index = siblings.firstIndex(of: id) ?? 0
         return SortDropRow(payload: prefix + id.uuidString, enabled: siblings.count > 1, name: name) { payload, after in
             guard payload.hasPrefix(prefix), let source = UUID(uuidString: String(payload.dropFirst(prefix.count))) else { return false }
-            withAnimation(.easeInOut(duration: 0.2)) { return move(source, after) }
+            return withAnimation(.easeInOut(duration: 0.2)) { move(source, after) }
         } label: { label() }
             .accessibilityActions {
                 if index > 0 {
