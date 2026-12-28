@@ -33,6 +33,12 @@ struct ModelSettings: View {
                     if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text("\(bot.name) · 独立 API") } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。首次保存会发送一次模型请求生成开场，占用此 Bot 的本机请求次数，也可能由服务商计费。") }
                 Section {
+                    Toggle("当前模型支持读取图片", isOn: Binding(
+                        get: { config.acceptsImages },
+                        set: { config.visionModel = $0 ? config.model : nil }
+                    )).disabled(config.model.isEmpty)
+                } footer: { Text("仅在服务商确认此模型支持视觉时开启；图片会发给该 API。TXT 和 PDF 仅发送提取出的文本。旧附件不会随每轮请求自动重发。") }
+                Section {
                     Toggle("限制每日请求次数", isOn: Binding(
                         get: { config.disablesDailyLimit != true },
                         set: { config.disablesDailyLimit = !$0 }

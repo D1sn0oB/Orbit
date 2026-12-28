@@ -13,9 +13,10 @@ struct Chat: View {
     let recordProgressUsage: (UUID, Int?) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configure: () -> Void
+    let offerRelay: (String) -> Bool
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
-    let begin: (String?, OrbitReactionEvent?, String?) throws -> ModelRun
+    let begin: (String?, OrbitReactionEvent?, String?, [ModelAttachment]) throws -> ModelRun
     let finish: (UUID, String, Int?, Int?, String?, String?) -> Void
     let react: (Int, String?) -> Void
     @State private var request: Task<Void, Never>?
@@ -23,6 +24,10 @@ struct Chat: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var feedback = ""
     @State private var draft = ""
+    @State private var draftAttachments: [ModelAttachment] = []
+    @State private var importingAttachments = false
+    @State private var attachmentNotice: String?
+    @State private var attachmentPreview: ModelAttachment?
     @State private var quote: String?
     @Binding var lines: [String]
     @State private var choices = true
@@ -47,16 +52,23 @@ struct Chat: View {
         return content.frame(maxWidth: selectable ? .infinity : nil, alignment: mine ? .trailing : .leading)
     }
     func send(_ text: String) {
-        guard request == nil, !bot.isRunning else { return }
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard bot.modelConfiguration != nil else { configure(); return }
-        start(text)
+        send(text, attachments: [])
     }
-    private func start(_ text: String?, reaction: OrbitReactionEvent? = nil) {
+    private func send(_ text: String, attachments: [ModelAttachment]) {
+        guard request == nil, !bot.isRunning, !importingAttachments else { return }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        if attachments.isEmpty && offerRelay(text) { typing = false; return }
+        guard bot.modelConfiguration != nil else { configure(); return }
+        start(text, attachments: attachments)
+    }
+    private func start(_ text: String?, reaction: OrbitReactionEvent? = nil, attachments: [ModelAttachment] = []) {
         do {
-            let run = try begin(text, reaction, text != nil ? quote : nil)
-            if text != nil { draft = ""; quote = nil }
+            let run = try begin(text, reaction, text != nil ? quote : nil, attachments)
+            if text != nil {
+                draft = ""; quote = nil
+                if !attachments.isEmpty { draftAttachments = []; attachmentNotice = nil }
+            }
             choices = false; incoming = ""; feedback = ""
             request = Task { @MainActor in
                 var usage: Int? = nil
@@ -67,7 +79,8 @@ struct Chat: View {
                 var finishReason: String?
                 do {
                     try Task.checkCancellation()
-                    if let quick = ModelCapabilities.progressConfiguration(for: run.config),
+                    // The optional progress request never receives this turn's attachment data.
+                    if attachments.isEmpty, let quick = ModelCapabilities.progressConfiguration(for: run.config),
                        (try? charge(run.job, 1)) == true {
                         let task = reaction.map { "理解表情 \($0.emoji) 对这条消息的意思：\($0.original)" }
                             ?? text.map { $0 + (run.messages.last?.quotedText.map { "\n引用：" + $0 } ?? "") }
@@ -126,7 +139,9 @@ struct Chat: View {
                     .accessibilityAddTraits(.isHeader)
             }
             MessageReactionRow(message: message, botName: bot.name, reply: {
-                quote = String(message.content.prefix(1800)); typing = true
+                quote = message.content.isEmpty && !(message.attachments ?? []).isEmpty
+                    ? "附件" : String(message.content.prefix(1800))
+                typing = true
             }) { emoji in
                 let next = message.userReaction == emoji ? nil : emoji
                 react(index, next)
@@ -141,7 +156,14 @@ struct Chat: View {
                         Label(quoted, systemImage: "arrowshape.turn.up.left")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    bubble(message.content, mine: message.role == "user", selectable: false)
+                    if let attachments = message.attachments {
+                        ForEach(attachments) { attachment in
+                            ChatAttachmentTile(attachment: attachment, open: { showAttachment(attachment) })
+                        }
+                    }
+                    if !message.content.isEmpty || (message.attachments ?? []).isEmpty {
+                        bubble(message.content, mine: message.role == "user", selectable: false)
+                    }
                 }
             }.frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
         }
@@ -169,6 +191,46 @@ struct Chat: View {
         let initial = sample ? options + ["你们几个一起讨论一下，下一步做什么？", summary] : []
         return initial + lines + bot.modelHistory.map(\.content)
     }
+    private var canSendDraft: Bool {
+        request == nil && !importingAttachments &&
+            (!draftAttachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private func showAttachment(_ attachment: ModelAttachment) {
+        typing = false
+        attachmentPreview = attachment
+    }
+
+    @ViewBuilder private var attachmentDraft: some View {
+        if !draftAttachments.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(draftAttachments) { attachment in
+                        ChatAttachmentTile(attachment: attachment, open: { showAttachment(attachment) }, remove: {
+                            draftAttachments.removeAll { $0.id == attachment.id }
+                        })
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+            .scrollIndicators(.hidden)
+            Text("发送后，附件内容将交给此 Bot 的 API。PDF 仅发送可提取的文字，不做 OCR。")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 22)
+        }
+        if importingAttachments {
+            ProgressView("正在导入附件…").font(.footnote).padding(.horizontal, 22)
+        }
+        if let attachmentNotice {
+            HStack(spacing: 8) {
+                Text(verbatim: attachmentNotice).font(.footnote).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("关闭附件提示", systemImage: "xmark") { self.attachmentNotice = nil }
+                    .labelStyle(.iconOnly)
+            }
+            .padding(.horizontal, 22)
+        }
+    }
+
     var body: some View {
         ScrollView(.vertical) {
                 VStack(alignment:.leading,spacing:17) {
@@ -257,7 +319,10 @@ struct Chat: View {
                     Button("取消引用", systemImage: "xmark") { self.quote = nil }.labelStyle(.iconOnly)
                 }.font(.footnote).padding(.horizontal, 22)
               }
+              attachmentDraft
               HStack(spacing: 10) {
+                ChatAttachmentPicker(attachments: $draftAttachments, loading: $importingAttachments,
+                                     notice: $attachmentNotice, willPresent: { typing = false })
                 TextField("向\(bot.name)提问", text: $draft, axis: .vertical)
                     .focused($typing)
                     .lineLimit(1...5)
@@ -265,15 +330,18 @@ struct Chat: View {
                     .padding(.vertical, 14)
                     .background(Color(uiColor: .systemBackground).opacity(0.92), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-                Button { if bot.isRunning { request?.cancel() } else { send(draft) } } label: {
+                Button {
+                    if bot.isRunning { request?.cancel() }
+                    else { send(draft, attachments: draftAttachments) }
+                } label: {
                     Image(systemName: bot.isRunning ? "stop.fill" : "arrow.up")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
-                        .background(!bot.isRunning && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? disabledControlColor : bot.themeColor, in: Circle())
+                        .background(!bot.isRunning && !canSendDraft ? disabledControlColor : bot.themeColor, in: Circle())
                 }
                 .buttonStyle(SolidButtonStyle())
-                .disabled(!bot.isRunning && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!bot.isRunning && !canSendDraft)
                 .accessibilityLabel(bot.isRunning ? "停止生成" : "发送")
             }
             .padding(.horizontal, 18)
@@ -288,6 +356,9 @@ struct Chat: View {
         .onDisappear { request?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for:.init("ChatFind"))) { event in
             if event.object as? UUID == bot.id { typing = false; panel = nil; query = ""; searching = true }
+        }
+        .sheet(item: $attachmentPreview) { attachment in
+            ChatAttachmentPreview(attachment: attachment)
         }
         .sheet(isPresented:$searching) {
             NavigationStack {

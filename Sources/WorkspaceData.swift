@@ -48,6 +48,7 @@ struct OrbitSnapshot: Codable, Equatable {
     var groups: [OrbitGroup] = []
     var messages: [UUID: [String]] = [:]
     var selected: UUID? = nil
+    var relays: [RelayEntry]? = nil
 
     static func starter() -> Self {
         let orbiter = Bot(name: "Orbiter", mark: 0, tint: 0, pinned: true, showsDemoConversation: false)
@@ -99,6 +100,8 @@ struct ModelConfiguration: Codable, Equatable {
     func permitsCall(used: Int, reserving: Int = 0) -> Bool {
         disablesDailyLimit == true || used < dailyCalls - reserving
     }
+    var visionModel: String? = nil
+    var acceptsImages: Bool { visionModel == model && !model.isEmpty }
     var reasoningEffort: String? = nil
     var reasoningTransport: String? = nil
     var validURL: Bool {
@@ -117,6 +120,7 @@ struct ModelMessage: Codable, Equatable {
     var botReaction: String? = nil
     var quotedText: String? = nil
     var providerRequestID: String? = nil
+    var attachments: [ModelAttachment]? = nil
 }
 
 struct ModelUsage: Codable, Equatable {
@@ -260,4 +264,23 @@ enum OrbitProgressCaption {
               !text.contains("[["), !text.contains("```") else { return nil }
         return text
     }
+}
+
+struct ModelAttachment: Identifiable, Codable, Equatable {
+    var id = UUID()
+    let name: String
+    let mime: String
+    var imageData: Data? = nil
+    var extractedText: String? = nil
+}
+
+struct RelayEntry: Identifiable, Codable, Equatable {
+    var id = UUID()
+    let fromID: UUID
+    let toID: UUID
+    let text: String
+    var createdAt = Date()
+    let asksReply: Bool
+    var status: String
+    var reply: String? = nil
 }

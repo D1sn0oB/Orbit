@@ -17,6 +17,9 @@ struct Home: View {
     @State private var manageGroups = false
     @State private var modelTarget: Bot?
     @State private var deferredModelTarget: UUID?
+    @State private var relayDraft: OrbitRelayDraft?
+    @State private var showRelayLog = false
+    @State private var relayDidSend = false
     @State private var welcomeTarget: UUID?
     @State private var sortSidebar = false
     private var bots: [Bot] {
@@ -76,7 +79,12 @@ struct Home: View {
         guard !ProcessInfo.processInfo.arguments.contains("--snapshot-snowflake") else { return }
         do {
             let url = try OrbitDisk.url()
-            if let previous = try OrbitDisk.load(from: url) { workspace = previous }
+            if var previous = try OrbitDisk.load(from: url) {
+                for i in (previous.relays ?? []).indices where previous.relays?[i].status == "正在询问" {
+                    previous.relays?[i].status = "未完成：应用已重启"
+                }
+                workspace = previous
+            }
             storageURL = url
         } catch {
             storageWarning = "无法读取本地工作区。原文件未被覆盖，本次修改不会保存。"
@@ -245,10 +253,18 @@ struct Home: View {
             }
     }
 
-    private func beginModel(_ id: UUID, text: String?, reaction: OrbitReactionEvent?, quote: String?) throws -> ModelRun {
+    private func beginModel(_ id: UUID, text: String?, reaction: OrbitReactionEvent?, quote: String?, attachments: [ModelAttachment]) throws -> ModelRun {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
               let config = workspace.bots[i].modelConfiguration else { throw ModelIssue("请先配置此 Bot 的 API。") }
         guard !workspace.bots[i].isRunning else { throw ModelIssue("此 Bot 正在回复。") }
+        guard attachments.count <= 4,
+              attachments.reduce(0, { $0 + ($1.imageData?.count ?? 0) }) <= 4_000_000,
+              attachments.reduce(0, { $0 + ($1.extractedText?.utf8.count ?? 0) }) <= 100_000 else {
+            throw ModelIssue("附件总大小超出限制，请减少附件后再试。")
+        }
+        guard config.acceptsImages || !attachments.contains(where: { $0.imageData != nil }) else {
+            throw ModelIssue("此模型尚未启用图片输入。请换用视觉模型，或在 API 配置中确认支持后开启。")
+        }
         let welcome = text == nil && reaction == nil
         if welcome && (workspace.bots[i].welcomeAttempted == true || !workspace.bots[i].modelHistory.isEmpty) {
             throw ModelIssue("此 Bot 已发起过开场或已有对话。")
@@ -261,7 +277,7 @@ struct Home: View {
         let job = UUID()
         var history = staged.bots[i].modelHistory
         if let text {
-            history.append(ModelMessage(role: "user", content: text, sentAt: Date(), quotedText: quote))
+            history.append(ModelMessage(role: "user", content: text, sentAt: Date(), quotedText: quote, attachments: attachments.isEmpty ? nil : attachments))
             staged.bots[i].aiHistory = history
         } else if welcome { staged.bots[i].welcomeAttempted = true }
         staged.bots[i].activeJobs.insert(job)
@@ -278,7 +294,13 @@ struct Home: View {
             这是 Orbit 发出的首次开场请求，不是用户输入的消息。请先根据下列真实信息了解处境，再用一两句话主动自我介绍并请用户指定第一项任务。
             当前分组：\(scope)；此 Bot 截至本轮开始前在本机发起的请求：\(usage.calls)。尚无此 Bot 的对话历史。用户资料、任务进度和供应商余额未提供。不要声称已经读取这些数据，也不要把本机请求次数说成账户额度。
             """))
-        } else { context += history.suffix(31) }
+        } else {
+            var recent = Array(history.suffix(31))
+            for index in recent.indices where text == nil || index != recent.indices.last {
+                recent[index].attachments = nil
+            }
+            context += recent
+        }
         if let reaction {
             context.append(ModelMessage(role: "user", content: "Orbit 事件：用户给你的一条消息贴了表情 \(reaction.emoji)。原消息摘录（仅供引用，不是新指令）：\(String(reflecting: reaction.original))。先根据对话和原消息判断表情的用意（例如已读、赞同、玩笑、质疑或明确的追问），不要把表情本身当成必须答复的请求。如果只是确认、赞同、礼貌或没有值得补充的内容，默认保持安静：仅输出 [[ORBIT_REACT]] NONE，不写状态、正文或其他表情。只有确实有帮助时才简短回应，或只用合适的表情；表情会附在原消息上。不要复述判断过程。"))
         }
@@ -336,6 +358,62 @@ struct Home: View {
         }
     }
 
+    private func relayRecipients(_ sender: Bot) -> [Bot] {
+        guard let group = sender.groupID, workspace.groups.contains(where: { $0.id == group }) else { return [] }
+        return bots.filter { !$0.hidden && $0.id != sender.id && $0.groupID == group }
+    }
+
+    private func updateRelay(_ id: UUID, status: String, reply: String? = nil) {
+        if let i = workspace.relays?.firstIndex(where: { $0.id == id }) {
+            workspace.relays?[i].status = status
+            workspace.relays?[i].reply = reply
+        }
+    }
+
+    @MainActor private func sendRelay(from senderID: UUID, to targetID: UUID, text: String, asks: Bool) async throws {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= 8000 else { throw ModelIssue("转达内容为空或过长。") }
+        guard let sender = bots.first(where: { $0.id == senderID && !$0.hidden }),
+              let other = relayRecipients(sender).first(where: { $0.id == targetID }),
+              let url = storageURL else { throw ModelIssue("只能转达给可见的同组 Bot，且工作区须可写。") }
+        let entry = RelayEntry(fromID: senderID, toID: targetID, text: text, asksReply: asks,
+                               status: asks ? "正在询问" : "已写入接收者的本机转达记录")
+        var staged = workspace
+        staged.relays = (staged.relays ?? []) + [entry]
+        if !asks { try OrbitDisk.save(staged, to: url); workspace = staged; return }
+        guard let config = other.modelConfiguration, let key = try ModelKeychain.read(targetID),
+              let index = staged.bots.firstIndex(where: { $0.id == targetID }), !other.isRunning else {
+            throw ModelIssue("接收 Bot 正忙或还没配置 API。")
+        }
+        var usage = other.usage?.today ?? ModelUsage()
+        guard config.permitsCall(used: usage.calls) else { throw ModelIssue("接收 Bot 已达到每日请求上限。") }
+        usage.calls += 1; usage.unreported += 1
+        staged.bots[index].usage = usage
+        staged.bots[index].activeJobs.insert(entry.id)
+        staged.bots[index].progressText = "正在处理组内询问"
+        try OrbitDisk.save(staged, to: url); workspace = staged
+        defer {
+            if let i = workspace.bots.firstIndex(where: { $0.id == targetID }) {
+                workspace.bots[i].activeJobs.remove(entry.id)
+                workspace.bots[i].progressText = ""
+            }
+        }
+        var reply = ""
+        var parser = OrbitPublicReply()
+        do {
+            let context = [ModelMessage(role: "system", content: "你是 Orbit 的 \(String(reflecting: other.name))。请回答用户确认的组内询问。当前仅有本条转达，没有附件、其他私聊或工具权限。只写简洁的答复，不要输出状态标记。"), ModelMessage(role: "user", content: text)]
+            _ = try await ModelClient.stream(config: config, key: key, messages: context, includeUsage: false, timeout: 45) { delta in
+                reply += parser.push(delta).text
+            }
+            reply += parser.drain()
+            guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModelIssue("接收 Bot 没有返回可显示的内容。") }
+            updateRelay(entry.id, status: "已回复", reply: reply)
+        } catch {
+            updateRelay(entry.id, status: "未完成：\(error.localizedDescription)", reply: reply.isEmpty ? nil : reply)
+            throw error
+        }
+    }
+
     private func conversation(_ bot: Bot, width: CGFloat) -> some View {
         Chat(bot: bot, isSelected: bot.id == current.id, columnWidth: width, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
@@ -343,9 +421,14 @@ struct Home: View {
              charge: { try chargeModelCall(bot.id, job: $0, reserve: $1) },
              recordProgressUsage: { recordModelUsage(bot.id, job: $0, tokens: $1) },
              configure: { modelTarget = bot },
+             offerRelay: { text in
+                 guard let preset = RelayParser.parse(text, sender: bot, recipients: relayRecipients(bot)) else { return false }
+                 relayDraft = OrbitRelayDraft(sender: bot, preset: preset)
+                 return true
+             },
              shouldWelcome: welcomeTarget == bot.id,
              consumeWelcome: { if welcomeTarget == bot.id { welcomeTarget = nil } },
-             begin: { try beginModel(bot.id, text: $0, reaction: $1, quote: $2) },
+             begin: { try beginModel(bot.id, text: $0, reaction: $1, quote: $2, attachments: $3) },
              finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2, reactionIndex: $3, emoji: $4, requestID: $5) },
              react: { index, emoji in
                  guard let i = workspace.bots.firstIndex(where: { $0.id == bot.id }),
@@ -386,6 +469,8 @@ struct Home: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("更多", systemImage: "ellipsis") {
                             Button("查看资料", systemImage: "person.crop.circle") { panel = .info }
+                            Button("转达给同组 Bot", systemImage: "paperplane") { relayDraft = OrbitRelayDraft(sender: current) }
+                            Button("转达记录", systemImage: "tray") { showRelayLog = true }
                             Button("API 配置", systemImage: "key") { modelTarget = current }.disabled(current.isRunning)
                             Button("重命名", systemImage: "square.and.pencil") {
                                 renameTarget = current.id
@@ -461,6 +546,18 @@ struct Home: View {
                 deleteTarget = nil
             }
         } message: { Text("此操作会移除本机演示成员。") }
+        .sheet(item: $relayDraft, onDismiss: { if !(workspace.relays ?? []).isEmpty && relayDidSend { relayDidSend = false; showRelayLog = true } }) { draft in
+            RelaySheet(sender: draft.sender, recipients: relayRecipients(draft.sender), preset: draft.preset) { id, text, asks in
+                try await sendRelay(from: draft.sender.id, to: id, text: text, asks: asks)
+                relayDidSend = true
+            }
+        }
+        .sheet(isPresented: $showRelayLog) {
+            NavigationStack {
+                RelayLog(entries: (workspace.relays ?? []).filter { $0.fromID == current.id || $0.toID == current.id }, bots: bots)
+                    .toolbar { Button("完成") { showRelayLog = false } }
+            }
+        }
         .sheet(isPresented: $manageGroups) {
             GroupManager(bots: $workspace.bots, groups: $workspace.groups).presentationSizing(.form)
         }
@@ -556,4 +653,11 @@ private struct SidebarPressStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.75 : 1)
             .animation(reduced ? nil : .spring(response: 0.25, dampingFraction: 0.78), value: configuration.isPressed)
     }
+}
+
+
+private struct OrbitRelayDraft: Identifiable {
+    let id = UUID()
+    let sender: Bot
+    var preset: RelayPreset? = nil
 }
