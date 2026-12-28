@@ -161,6 +161,24 @@ enum ModelCapabilities {
         }
     }
 
+    static func progressConfiguration(for config: ModelConfiguration) -> ModelConfiguration? {
+        let endpoint = Endpoint(config.baseURL)
+        let known = knownEfforts(endpoint: endpoint, id: config.model)
+        let active = selection(baseURL: config.baseURL, model: config.model,
+                               effort: config.reasoningEffort, transport: config.reasoningTransport)
+        if active?.effort == "none" { return nil }
+        guard active != nil || !known.isEmpty || config.reasoningTransport == endpoint.transport.rawValue else { return nil }
+        var quick = config
+        quick.maxOutput = min(config.maxOutput, 256)
+        quick.reasoningTransport = endpoint.transport.rawValue
+        switch endpoint {
+        case .deepSeek, .openRouter: quick.reasoningEffort = "none"
+        case .openAI: quick.reasoningEffort = ["none", "minimal", "low"].first(where: known.contains) ?? active?.effort
+        case .compatible: quick.reasoningEffort = nil
+        }
+        return quick
+    }
+
     struct Selection {
         let effort: String
         let transport: Transport

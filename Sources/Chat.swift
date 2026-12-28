@@ -8,6 +8,9 @@ struct Chat: View {
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
     let progress: (UUID, String) -> Void
+    let charge: (UUID, Int) throws -> Bool
+    let recordProgressUsage: (UUID, Int?) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configure: () -> Void
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
@@ -61,9 +64,23 @@ struct Chat: View {
                 var completed = false
                 var finishReason: String?
                 do {
+                    try Task.checkCancellation()
+                    if let quick = ModelCapabilities.progressConfiguration(for: run.config),
+                       (try? charge(run.job, 1)) == true {
+                        let task = reaction.map { "理解表情 \($0.emoji) 对这条消息的意思：\($0.original)" }
+                            ?? text.map { $0 + (run.messages.last?.quotedText.map { "\n引用：" + $0 } ?? "") }
+                            ?? "了解初始工作区并主动向用户打招呼"
+                        if let (caption, tokens) = try? await ModelClient.publicProgress(config: quick, key: run.key, task: task) {
+                            recordProgressUsage(run.job, tokens)
+                            try Task.checkCancellation()
+                            if let caption { progress(run.job, caption) }
+                        }
+                    }
+                    try Task.checkCancellation()
+                    guard try charge(run.job, 0) else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
                     usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false, onRequestID: { requestID = $0 }, onFinishReason: { finishReason = $0 }) { delta in
                         let part = reply.push(run.reactionIndex == nil ? delta : reactionHeader.push(delta))
-                        if let status = part.status { progress(run.job, status) }
+                        if let status = part.statuses.last { progress(run.job, status) }
                         if !part.text.isEmpty {
                             incoming += part.text
                         }
@@ -126,8 +143,6 @@ struct Chat: View {
         }
         if !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             bubble(incoming)
-        } else if bot.isRunning {
-            WorkLine(bot: bot)
         }
         if !feedback.isEmpty { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
     }
@@ -221,6 +236,11 @@ struct Chat: View {
         .safeAreaInset(edge: .bottom) {
             if isSelected {
             VStack(alignment: .leading, spacing: 6) {
+              if bot.isRunning {
+                WorkLine(bot: bot)
+                    .padding(.horizontal, 18)
+                    .transition(.opacity)
+              }
               if let quote {
                 HStack {
                     Label(quote, systemImage: "arrowshape.turn.up.left").lineLimit(2)
@@ -249,7 +269,8 @@ struct Chat: View {
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
-            }.animation(.easeInOut(duration: 0.22), value: bot.isRunning)
+            }.background(Color(uiColor: .systemBackground))
+             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: bot.isRunning)
             }
         }
         .onChange(of: shouldWelcome, initial: true) { _, requested in

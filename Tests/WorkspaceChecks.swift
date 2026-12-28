@@ -61,6 +61,12 @@ import Foundation
         let tagged = ModelMessage(role: "assistant", content: "正文", userReaction: "👍", botReaction: "❤️")
         let roundTrip = try JSONDecoder().decode(ModelMessage.self, from: JSONEncoder().encode(tagged))
         precondition(roundTrip == tagged)
-        print("orbit workspace and message reactions passed")
+        var progress = OrbitPublicReply()
+        precondition(progress.push("[[ORB").text.isEmpty)
+        let first = progress.push("IT_STATUS]] 正在对照方案\n第一段\n[[ORBIT_STATUS]] 正在核对限制\n第二段")
+        precondition(first.statuses == ["正在对照方案", "正在核对限制"] && first.text == "第一段\n第二段")
+        let fenced = progress.push("\n```text\n[[ORBIT_STATUS]] 示例代码\n```\n")
+        precondition(fenced.statuses.isEmpty && fenced.text.contains("示例代码"))
+        print("orbit workspace, progress and message reactions passed")
     }
 }

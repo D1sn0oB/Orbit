@@ -253,19 +253,17 @@ struct Home: View {
         if welcome && (workspace.bots[i].welcomeAttempted == true || !workspace.bots[i].modelHistory.isEmpty) {
             throw ModelIssue("此 Bot 已发起过开场或已有对话。")
         }
-        var usage = workspace.bots[i].usage?.today ?? ModelUsage()
+        let usage = workspace.bots[i].usage?.today ?? ModelUsage()
         guard usage.calls < config.dailyCalls else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
         guard let key = try ModelKeychain.read(id) else { throw ModelIssue("钥匙串里没有此 Bot 的 Key，请重新配置。") }
         guard let storageURL else { throw ModelIssue("工作区不可写，无法保存对话和用量，未发送请求。") }
         var staged = workspace
         let job = UUID()
-        usage.calls += 1; usage.unreported += 1
         var history = staged.bots[i].modelHistory
         if let text {
             history.append(ModelMessage(role: "user", content: text, sentAt: Date(), quotedText: quote))
             staged.bots[i].aiHistory = history
         } else if welcome { staged.bots[i].welcomeAttempted = true }
-        staged.bots[i].usage = usage
         staged.bots[i].activeJobs.insert(job)
         staged.bots[i].progressText = ""
         do { try OrbitDisk.save(staged, to: storageURL) }
@@ -278,7 +276,7 @@ struct Home: View {
             let scope = group.map { String(reflecting: $0) } ?? "未分组"
             context.append(ModelMessage(role: "user", content: """
             这是 Orbit 发出的首次开场请求，不是用户输入的消息。请先根据下列真实信息了解处境，再用一两句话主动自我介绍并请用户指定第一项任务。
-            当前分组：\(scope)；此 Bot 今日在本机发起的对话请求（含本次开场）：\(usage.calls)。尚无此 Bot 的对话历史。用户资料、任务进度和供应商余额未提供。不要声称已经读取这些数据，也不要把本机请求次数说成账户额度。
+            当前分组：\(scope)；此 Bot 截至本轮开始前在本机发起的请求：\(usage.calls)。尚无此 Bot 的对话历史。用户资料、任务进度和供应商余额未提供。不要声称已经读取这些数据，也不要把本机请求次数说成账户额度。
             """))
         } else { context += history.suffix(31) }
         if let reaction {
@@ -289,6 +287,31 @@ struct Home: View {
             context[0] = ModelMessage(role: "system", content: context[0].content + "\n如果适合给触发本轮的消息贴一个表情，请在最前面单独一行输出 [[ORBIT_REACT]] 加空格和一个表情，仅可选：\(OrbitReactionHeader.palette.joined(separator: " "))。之后可按之前约定输出公开状态和正文。不是每次都要贴。")
         }
         return ModelRun(config: config, key: key, messages: context, job: job, reactionIndex: index)
+    }
+
+    private func chargeModelCall(_ id: UUID, job: UUID, reserve: Int) throws -> Bool {
+        guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
+              workspace.bots[i].activeJobs.contains(job), let config = workspace.bots[i].modelConfiguration,
+              let storageURL else { throw ModelIssue("无法保存本机用量，未发送请求。") }
+        var usage = workspace.bots[i].usage?.today ?? ModelUsage()
+        guard usage.calls < config.dailyCalls - reserve else { return false }
+        usage.calls += 1
+        usage.unreported += 1
+        var staged = workspace
+        staged.bots[i].usage = usage
+        do { try OrbitDisk.save(staged, to: storageURL) }
+        catch { throw ModelIssue("无法保存本机用量，未发送请求。") }
+        workspace = staged
+        return true
+    }
+
+    private func recordModelUsage(_ id: UUID, job: UUID, tokens: Int?) {
+        guard let i = workspace.bots.firstIndex(where: { $0.id == id }), workspace.bots[i].activeJobs.contains(job),
+              let tokens, tokens >= 0, var usage = workspace.bots[i].usage,
+              Calendar.current.isDateInToday(usage.day) else { return }
+        usage.reportedTokens += min(tokens, 10_000_000)
+        usage.unreported = max(0, usage.unreported - 1)
+        workspace.bots[i].usage = usage
     }
 
     private func updateModelStatus(_ id: UUID, job: UUID, text: String) {
@@ -317,6 +340,8 @@ struct Home: View {
         Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
              progress: { updateModelStatus(bot.id, job: $0, text: $1) },
+             charge: { try chargeModelCall(bot.id, job: $0, reserve: $1) },
+             recordProgressUsage: { recordModelUsage(bot.id, job: $0, tokens: $1) },
              configure: { modelTarget = bot },
              shouldWelcome: welcomeTarget == bot.id,
              consumeWelcome: { if welcomeTarget == bot.id { welcomeTarget = nil } },

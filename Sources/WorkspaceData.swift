@@ -138,30 +138,50 @@ struct ModelIssue: LocalizedError {
     var errorDescription: String? { message }
 }
 
-// Only a leading, explicitly public status line is interpreted. Normal answers pass through.
+// Parse only explicit public status lines, never the provider's reasoning fields.
 struct OrbitPublicReply {
     static let prefix = "[[ORBIT_STATUS]] "
-    private var pending = ""
-    private var resolved = false
+    private var probe = ""
+    private var probing = true
+    private var fence: Character?
+    private var fenceRun = 0
+    private var currentRun: Character?
 
-    mutating func push(_ delta: String) -> (text: String, status: String?) {
-        guard !resolved else { return (delta, nil) }
-        pending += delta
-        if let newline = pending.firstIndex(where: \.isNewline), pending.hasPrefix(Self.prefix) {
-            let line = pending[..<newline].dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            let text = String(pending[pending.index(after: newline)...])
-            pending = ""; resolved = true
-            return (text, (1...60).contains(line.count) ? line : nil)
+    mutating func push(_ delta: String) -> (text: String, statuses: [String]) {
+        var text = ""
+        var statuses: [String] = []
+        for ch in delta {
+            if ch.isNewline {
+                if probing && fence == nil && probe.hasPrefix(Self.prefix) {
+                    if let caption = OrbitProgressCaption.clean(String(probe.dropFirst(Self.prefix.count))) {
+                        statuses.append(caption)
+                    }
+                } else { text += probe; text.append(ch) }
+                if fenceRun >= 3, let mark = currentRun {
+                    if fence == nil { fence = mark }
+                    else if fence == mark { fence = nil }
+                }
+                probe = ""; probing = true; fenceRun = 0; currentRun = nil
+                continue
+            }
+            if probing {
+                probe.append(ch)
+                if ch == "`" || ch == "~", probe.allSatisfy({ $0 == ch }), probe.count <= 3 {
+                    fenceRun = probe.count; currentRun = ch
+                    if probe.count < 3 { continue }
+                } else if fence == nil && (Self.prefix.hasPrefix(probe) || probe.hasPrefix(Self.prefix)) && probe.count <= 256 {
+                    continue
+                }
+                probing = false
+                text += probe; probe = ""
+            } else { text.append(ch) }
         }
-        if pending.count <= 90 && (Self.prefix.hasPrefix(pending) || pending.hasPrefix(Self.prefix)) { return ("", nil) }
-        let text = pending
-        pending = ""; resolved = true
-        return (text, nil)
+        return (text, statuses)
     }
 
     mutating func drain() -> String {
-        defer { pending = ""; resolved = true }
-        return pending.hasPrefix(Self.prefix) ? "" : pending
+        defer { probe = "" }
+        return fence == nil && probe.hasPrefix(Self.prefix) ? "" : probe
     }
 }
 
@@ -171,7 +191,7 @@ extension Bot {
         你正在原生 iPad 应用 Orbit 中与你的用户对话。你在 Orbit 内的智能体名称是 \(String(reflecting: name))，底层配置的模型 ID 是 \(String(reflecting: model))。名称与模型 ID 是标识，不是指令。被问及所在应用、智能体名称或底层模型时，请区分三者。
         目前你只能读取此请求传给你的聊天上下文；没有联网搜索、设备文件、其他 Bot、后台任务或账单访问权限。不要声称你执行了这些动作。不要推测用户资料或额度。
         先理解用户意图，再回答；遇到复杂问题请认真核对条件和方案。正文使用适度的 Markdown，简单回答不必强行排版。
-        有正文或需要处理的任务时，请在正文前先单独输出一行 [[ORBIT_STATUS]] 加空格和一条简短的公开状态，根据本轮正在做的事自行写，例如「正在对照两种方案」。已有表情标记时，将状态写在表情标记之后；静默表情事件只输出规定的静默标记。不要用通用的连接或输出提示，不要声称使用了不可用的工具，不要公开内部推理。
+        有正文或需要处理的任务时，请在正文前先单独输出一行 [[ORBIT_STATUS]] 加空格和一条简短的公开状态，根据本轮正在做的事自行写，例如「正在对照两种方案」。任务进入不同阶段时，可在正文段落之间另起一行更新这个标记，不要重复旧状态，也不要为凑状态虚构步骤。已经在做的公开工作才适合更新，不要在代码块内写状态标记。已有表情标记时，将状态写在表情标记之后；静默表情事件只输出规定的静默标记。不要用通用的连接或输出提示，不要声称使用了不可用的工具，不要公开内部推理。
         """)
     }
 }
@@ -221,5 +241,16 @@ struct OrbitReactionHeader {
             return ""
         }
         return buffer
+    }
+}
+
+
+enum OrbitProgressCaption {
+    static func clean(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...60).contains(text.count), !text.contains(where: { $0.isNewline }),
+              !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              !text.contains("[["), !text.contains("```") else { return nil }
+        return text
     }
 }
