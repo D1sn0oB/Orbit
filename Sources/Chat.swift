@@ -11,13 +11,14 @@ struct Chat: View {
     let configure: () -> Void
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
-    let begin: (String?, OrbitReactionEvent?) throws -> ModelRun
-    let finish: (UUID, String, Int?, Int?, String?) -> Void
+    let begin: (String?, OrbitReactionEvent?, String?) throws -> ModelRun
+    let finish: (UUID, String, Int?, Int?, String?, String?) -> Void
     let react: (Int, String?) -> Void
     @State private var request: Task<Void, Never>?
     @State private var incoming = ""
     @State private var feedback = ""
     @State private var draft = ""
+    @State private var quote: String?
     @Binding var lines: [String]
     @State private var choices = true
     @State private var query = ""
@@ -30,11 +31,15 @@ struct Chat: View {
         "日程与任务规划"
     ]
     func bubble(_ text: String, mine: Bool = false, selectable: Bool = true) -> some View {
-        Group { if selectable { Text(text).textSelection(.enabled) } else { Text(text) } }.lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
-            .foregroundStyle(mine && bot.tint != 0 ? Color.white : Color.primary)
-            .background(mine ? bot.themeColor.opacity(bot.tint == 0 ? 0.13 : 1) : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
+        let content = Group {
+            if mine { Text(verbatim: text) }
+            else if selectable { OrbitMarkdown(text: text).textSelection(.enabled) }
+            else { OrbitMarkdown(text: text) }
+        }.lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
+            .foregroundStyle(mine ? Color.white : Color.primary)
+            .background(mine ? bot.themeColor : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
             .frame(maxWidth:760,alignment:mine ? .trailing : .leading)
-            .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+        return content.frame(maxWidth: selectable ? .infinity : nil, alignment: mine ? .trailing : .leading)
     }
     func send(_ text: String) {
         guard request == nil, !bot.isRunning else { return }
@@ -45,16 +50,18 @@ struct Chat: View {
     }
     private func start(_ text: String?, reaction: OrbitReactionEvent? = nil) {
         do {
-            let run = try begin(text, reaction)
-            if text != nil { draft = "" }
+            let run = try begin(text, reaction, text != nil ? quote : nil)
+            if text != nil { draft = ""; quote = nil }
             choices = false; incoming = ""; feedback = ""
             request = Task { @MainActor in
                 var usage: Int? = nil
+                var requestID: String?
                 var reply = OrbitPublicReply()
                 var reactionHeader = OrbitReactionHeader(allowsSilence: reaction != nil)
                 var completed = false
+                var finishReason: String?
                 do {
-                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false) { delta in
+                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false, onRequestID: { requestID = $0 }, onFinishReason: { finishReason = $0 }) { delta in
                         let part = reply.push(run.reactionIndex == nil ? delta : reactionHeader.push(delta))
                         if let status = part.status { progress(run.job, status) }
                         if !part.text.isEmpty {
@@ -72,8 +79,16 @@ struct Chat: View {
                 }
                 incoming += reply.drain()
                 let emoji = completed ? reactionHeader.emoji : nil
-                if completed && reaction == nil && incoming.isEmpty && emoji == nil { feedback = "模型未返回正文。" }
-                finish(run.job, incoming, usage, run.reactionIndex, emoji)
+                if completed && reaction == nil {
+                    if finishReason == "length" {
+                        feedback = "本次达到模型的输出上限。可在 API 配置中提高输出 Token 上限，或降低思考深度后再试。"
+                    } else if finishReason == "content_filter" {
+                        feedback = "服务商的内容过滤中止了这次回复。"
+                    } else if incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && emoji == nil {
+                        feedback = "这次没有收到可显示的回复。可以重发消息，或换一个模型试试。"
+                    }
+                }
+                finish(run.job, incoming, usage, run.reactionIndex, emoji, requestID)
                 incoming = ""; request = nil
             }
         } catch { feedback = error.localizedDescription }
@@ -89,7 +104,9 @@ struct Chat: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
             }
-            MessageReactionRow(message: message, botName: bot.name) { emoji in
+            MessageReactionRow(message: message, botName: bot.name, reply: {
+                quote = String(message.content.prefix(1800)); typing = true
+            }) { emoji in
                 let next = message.userReaction == emoji ? nil : emoji
                 react(index, next)
                 if let next, message.role == "assistant", bot.modelConfiguration != nil {
@@ -97,9 +114,21 @@ struct Chat: View {
                         start(nil, reaction: OrbitReactionEvent(index: index, emoji: next, original: String(message.content.prefix(1800))))
                     } else { feedback = "表情已贴上；Bot 正忙，本次不另发请求。" }
                 }
-            } label: { bubble(message.content, mine: message.role == "user", selectable: false) }
+            } label: {
+                VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 4) {
+                    if let quoted = message.quotedText {
+                        Label(quoted, systemImage: "arrowshape.turn.up.left")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    bubble(message.content, mine: message.role == "user", selectable: false)
+                }
+            }.frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
         }
-        if !incoming.isEmpty { bubble(incoming) }
+        if !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            bubble(incoming)
+        } else if bot.isRunning {
+            WorkLine(bot: bot)
+        }
         if !feedback.isEmpty { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
     }
     var participantNames: String {
@@ -183,16 +212,21 @@ struct Chat: View {
                 }.padding(.horizontal,22).padding(.vertical,18)
             }.scrollDismissesKeyboard(.interactively)
             .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: bot.isRunning) { _, running in
+                if isSelected && running { proxy.scrollTo("end", anchor: .bottom) }
+            }
             .onChange(of: incoming.isEmpty) { _, empty in if isSelected && !empty { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
         }
         .safeAreaInset(edge: .bottom) {
             if isSelected {
             VStack(alignment: .leading, spacing: 6) {
-              if bot.isRunning {
-                WorkLine(bot: bot)
-                    .padding(.horizontal, 16)
-                    .transition(.opacity)
+              if let quote {
+                HStack {
+                    Label(quote, systemImage: "arrowshape.turn.up.left").lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button("取消引用", systemImage: "xmark") { self.quote = nil }.labelStyle(.iconOnly)
+                }.font(.footnote).padding(.horizontal, 22)
               }
               HStack(spacing: 10) {
                 TextField("向\(bot.name)提问", text: $draft, axis: .vertical)

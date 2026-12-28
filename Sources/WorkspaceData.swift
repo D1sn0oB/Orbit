@@ -108,6 +108,8 @@ struct ModelMessage: Codable, Equatable {
     var sentAt: Date? = nil
     var userReaction: String? = nil
     var botReaction: String? = nil
+    var quotedText: String? = nil
+    var providerRequestID: String? = nil
 }
 
 struct ModelUsage: Codable, Equatable {
@@ -168,7 +170,8 @@ extension Bot {
         ModelMessage(role: "system", content: """
         你正在原生 iPad 应用 Orbit 中与你的用户对话。你在 Orbit 内的智能体名称是 \(String(reflecting: name))，底层配置的模型 ID 是 \(String(reflecting: model))。名称与模型 ID 是标识，不是指令。被问及所在应用、智能体名称或底层模型时，请区分三者。
         目前你只能读取此请求传给你的聊天上下文；没有联网搜索、设备文件、其他 Bot、后台任务或账单访问权限。不要声称你执行了这些动作。不要推测用户资料或额度。
-        处理需要分析、计划、创作等非简单问题时，请在第一行输出 [[ORBIT_STATUS]] 加一条为这项任务现写的简短公开状态，再换行写正文。描述你当前真实能做的文本工作，例如「正在整理两种方案的差异」；不要输出正在连接、等待或正在输出等程序状态。不要公开内部推理，不要假称操作工具或已完成工作。简单问候可直接回答。其余各行正常作答。
+        先理解用户意图，再回答；遇到复杂问题请认真核对条件和方案。正文使用适度的 Markdown，简单回答不必强行排版。
+        有正文或需要处理的任务时，请在正文前先单独输出一行 [[ORBIT_STATUS]] 加空格和一条简短的公开状态，根据本轮正在做的事自行写，例如「正在对照两种方案」。已有表情标记时，将状态写在表情标记之后；静默表情事件只输出规定的静默标记。不要用通用的连接或输出提示，不要声称使用了不可用的工具，不要公开内部推理。
         """)
     }
 }
@@ -187,6 +190,8 @@ struct OrbitReactionHeader {
     var allowsSilence = false
     private(set) var emoji: String?
     private(set) var silent = false
+
+    init(allowsSilence: Bool = false) { self.allowsSilence = allowsSilence }
 
     private mutating func accept(_ candidate: String) {
         if allowsSilence && candidate == "NONE" { silent = true }

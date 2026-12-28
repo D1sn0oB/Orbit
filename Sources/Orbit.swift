@@ -245,7 +245,7 @@ struct Home: View {
             }
     }
 
-    private func beginModel(_ id: UUID, text: String?, reaction: OrbitReactionEvent?) throws -> ModelRun {
+    private func beginModel(_ id: UUID, text: String?, reaction: OrbitReactionEvent?, quote: String?) throws -> ModelRun {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }),
               let config = workspace.bots[i].modelConfiguration else { throw ModelIssue("请先配置此 Bot 的 API。") }
         guard !workspace.bots[i].isRunning else { throw ModelIssue("此 Bot 正在回复。") }
@@ -262,7 +262,7 @@ struct Home: View {
         usage.calls += 1; usage.unreported += 1
         var history = staged.bots[i].modelHistory
         if let text {
-            history.append(ModelMessage(role: "user", content: text, sentAt: Date()))
+            history.append(ModelMessage(role: "user", content: text, sentAt: Date(), quotedText: quote))
             staged.bots[i].aiHistory = history
         } else if welcome { staged.bots[i].welcomeAttempted = true }
         staged.bots[i].usage = usage
@@ -297,7 +297,7 @@ struct Home: View {
         workspace.bots[i].progressText = text
     }
 
-    private func finishModel(_ id: UUID, job: UUID, reply: String, tokens: Int?, reactionIndex: Int?, emoji: String?) {
+    private func finishModel(_ id: UUID, job: UUID, reply: String, tokens: Int?, reactionIndex: Int?, emoji: String?, requestID: String?) {
         guard let i = workspace.bots.firstIndex(where: { $0.id == id }), workspace.bots[i].activeJobs.contains(job) else { return }
         workspace.bots[i].activeJobs.remove(job)
         workspace.bots[i].progressText = ""
@@ -305,7 +305,7 @@ struct Home: View {
            workspace.bots[i].modelHistory.indices.contains(reactionIndex) {
             workspace.bots[i].aiHistory?[reactionIndex].botReaction = emoji
         }
-        if !reply.isEmpty { workspace.bots[i].aiHistory = workspace.bots[i].modelHistory + [ModelMessage(role: "assistant", content: reply, sentAt: Date())] }
+        if !reply.isEmpty { workspace.bots[i].aiHistory = workspace.bots[i].modelHistory + [ModelMessage(role: "assistant", content: reply, sentAt: Date(), providerRequestID: requestID)] }
         if let tokens, tokens >= 0, var usage = workspace.bots[i].usage, Calendar.current.isDateInToday(usage.day) {
             usage.reportedTokens += min(tokens, 10_000_000)
             usage.unreported = max(0, usage.unreported - 1)
@@ -320,8 +320,8 @@ struct Home: View {
              configure: { modelTarget = bot },
              shouldWelcome: welcomeTarget == bot.id,
              consumeWelcome: { if welcomeTarget == bot.id { welcomeTarget = nil } },
-             begin: { try beginModel(bot.id, text: $0, reaction: $1) },
-             finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2, reactionIndex: $3, emoji: $4) },
+             begin: { try beginModel(bot.id, text: $0, reaction: $1, quote: $2) },
+             finish: { finishModel(bot.id, job: $0, reply: $1, tokens: $2, reactionIndex: $3, emoji: $4, requestID: $5) },
              react: { index, emoji in
                  guard let i = workspace.bots.firstIndex(where: { $0.id == bot.id }),
                        workspace.bots[i].modelHistory.indices.contains(index) else { return }

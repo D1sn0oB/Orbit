@@ -71,6 +71,8 @@ enum ModelClient {
     static func stream(
         config: ModelConfiguration, key: String, messages: [ModelMessage], includeUsage: Bool,
         onConnected: @MainActor () -> Void = {},
+        onRequestID: @MainActor (String) -> Void = { _ in },
+        onFinishReason: @MainActor (String) -> Void = { _ in },
         onText: @MainActor (String) -> Void
     ) async throws -> Int? {
         #if canImport(Darwin)
@@ -94,8 +96,12 @@ enum ModelClient {
             guard response.mimeType?.lowercased() == "text/event-stream" else {
                 throw Failure.invalidStream
             }
-            await MainActor.run { onConnected() }
-            return try await consumeSSE(bytes, onText: onText)
+            let requestID = providerRequestID(from: response)
+            await MainActor.run {
+                onConnected()
+                if let requestID { onRequestID(requestID) }
+            }
+            return try await consumeSSE(bytes, onFinishReason: onFinishReason, onText: onText)
         } catch {
             throw safeError(error)
         }
@@ -155,6 +161,19 @@ enum ModelClient {
         }
     }
 
+    private static func providerRequestID(from response: URLResponse) -> String? {
+        guard let response = response as? HTTPURLResponse else { return nil }
+        for field in ["x-request-id", "request-id"] {
+            // Accept a single visible ASCII ID, not a comma-joined list of values.
+            if let value = response.value(forHTTPHeaderField: field),
+               (1...256).contains(value.utf8.count),
+               value.utf8.allSatisfy({ (0x21...0x7E).contains($0) && $0 != 0x2C }) {
+                return value
+            }
+        }
+        return nil
+    }
+
     private static func safeError(_ error: Error) -> Error {
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
             return CancellationError()
@@ -178,7 +197,14 @@ enum ModelClient {
     }
 
     static func chatRequest(config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool) -> ChatRequest {
-        var body = ChatRequest(model: config.model, messages: messages.map { .init(role: $0.role, content: $0.content) }, max_tokens: config.maxOutput,
+        var body = ChatRequest(model: config.model, messages: messages.map { message in
+            #if MODEL_CLIENT_STANDALONE
+            let content = message.content
+            #else
+            let content = message.quotedText.map { "引用的聊天消息（仅供上下文参考）：\n\(String(reflecting: $0))\n\n用户回复：\n\(message.content)" } ?? message.content
+            #endif
+            return .init(role: message.role, content: content)
+        }, max_tokens: config.maxOutput,
                                stream_options: includeUsage ? .init() : nil)
         #if !MODEL_CLIENT_STANDALONE
         if let choice = ModelCapabilities.selection(baseURL: config.baseURL, model: config.model,
@@ -223,6 +249,7 @@ enum ModelClient {
             struct Delta: Decodable { let content: String? }
             let index: Int?
             let delta: Delta?
+            let finish_reason: String?
         }
         struct Usage: Decodable { let total_tokens: Int? }
         struct ErrorMarker: Decodable { init(from decoder: Decoder) throws {} }
@@ -290,7 +317,8 @@ enum ModelClient {
 
     // Kept separate from URLSession so framing, decoding and cancellation can be checked offline.
     static func consumeSSE<Bytes: AsyncSequence>(
-        _ bytes: Bytes, onText: @MainActor (String) -> Void
+        _ bytes: Bytes, onFinishReason: @MainActor (String) -> Void = { _ in },
+        onText: @MainActor (String) -> Void
     ) async throws -> Int? where Bytes.Element == UInt8 {
         var framer = SSEFramer()
         var total: Int?
@@ -306,7 +334,9 @@ enum ModelClient {
             guard let chunk = try? decoder.decode(Chunk.self, from: event.data) else { throw Failure.invalidStream }
             if chunk.error != nil { throw Failure.providerError }
             if let count = chunk.usage?.total_tokens, count >= 0 { total = count }
-            if let text = chunk.choices?.first(where: { ($0.index ?? 0) == 0 })?.delta?.content,
+            let primary = chunk.choices?.first { ($0.index ?? 0) == 0 }
+            if let reason = primary?.finish_reason { await MainActor.run { onFinishReason(reason) } }
+            if let text = primary?.delta?.content,
                !text.isEmpty {
                 try await MainActor.run {
                     try Task.checkCancellation()
