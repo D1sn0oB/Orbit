@@ -67,6 +67,15 @@ import Foundation
         precondition(first.statuses == ["正在对照方案", "正在核对限制"] && first.text == "第一段\n第二段")
         let fenced = progress.push("\n```text\n[[ORBIT_STATUS]] 示例代码\n```\n")
         precondition(fenced.statuses.isEmpty && fenced.text.contains("示例代码"))
-        print("orbit workspace, progress and message reactions passed")
+        let oldConfig = try JSONDecoder().decode(ModelConfiguration.self, from: Data(#"{"baseURL":"https://example.com","model":"test","maxOutput":1024,"dailyCalls":20}"#.utf8))
+        precondition(oldConfig.outputLimit == 1024)
+        precondition(!oldConfig.permitsCall(used: 20) && !oldConfig.permitsCall(used: 19, reserving: 1))
+        var unlimited = oldConfig
+        unlimited.disablesDailyLimit = true
+        unlimited.disablesOutputLimit = true
+        precondition(unlimited.permitsCall(used: 1000, reserving: 1) && unlimited.outputLimit == nil)
+        let persisted = try JSONDecoder().decode(ModelConfiguration.self, from: JSONEncoder().encode(unlimited))
+        precondition(persisted == unlimited)
+        print("orbit workspace, progress, reactions and limits passed")
     }
 }

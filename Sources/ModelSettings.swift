@@ -33,12 +33,24 @@ struct ModelSettings: View {
                     if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text("\(bot.name) · 独立 API") } footer: { Text("检测使用 /models，不发送聊天内容。若服务商不支持模型列表，可手填模型 ID。更换 API 地址需重新填写 Key。首次保存会发送一次模型请求生成开场，占用此 Bot 的本机请求次数，也可能由服务商计费。") }
                 Section {
-                    Stepper("每日最多 \(config.dailyCalls) 次请求", value: $config.dailyCalls, in: 1...500)
-                    Stepper("单次输出上限：\(config.maxOutput) Token", value: $config.maxOutput, in: 128...8192, step: 128)
+                    Toggle("限制每日请求次数", isOn: Binding(
+                        get: { config.disablesDailyLimit != true },
+                        set: { config.disablesDailyLimit = !$0 }
+                    ))
+                    if config.disablesDailyLimit != true {
+                        Stepper("每日最多 \(config.dailyCalls) 次请求", value: $config.dailyCalls, in: 1...500)
+                    }
+                    Toggle("限制单次输出", isOn: Binding(
+                        get: { config.disablesOutputLimit != true },
+                        set: { config.disablesOutputLimit = !$0 }
+                    ))
+                    if config.disablesOutputLimit != true {
+                        Stepper("单次输出上限：\(config.maxOutput) Token", value: $config.maxOutput, in: 128...8192, step: 128)
+                    }
                     let usage = bot.usage?.today ?? .init()
                     Text("今日已发起 \(usage.calls) 次，服务商已报告 \(usage.reportedTokens) Token")
                     if usage.unreported > 0 { Text("\(usage.unreported) 次未报告 Token").foregroundStyle(.secondary) }
-                } header: { Text("本机用量和上限") } footer: { Text("仅统计 Orbit 在本机发起的请求，不代表供应商余额或账单；中止或失败的已发出请求也计入上限。") }
+                } header: { Text("本机用量和上限") } footer: { Text("仅统计 Orbit 在本机发起的请求，不代表供应商余额或账单；关闭开关只取消 Orbit 的本机限制，服务商默认上限、限流和计费仍然有效。") }
             }
             .navigationTitle("API 配置")
             .toolbar {

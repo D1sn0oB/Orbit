@@ -98,7 +98,9 @@ struct Chat: View {
                 let emoji = completed ? reactionHeader.emoji : nil
                 if completed && reaction == nil {
                     if finishReason == "length" {
-                        feedback = "本次达到模型的输出上限。可在 API 配置中提高输出 Token 上限，或降低思考深度后再试。"
+                        feedback = run.config.outputLimit == nil
+                            ? "本次达到服务商的输出上限。可降低思考深度或换模型后再试。"
+                            : "本次达到模型的输出上限。可调整 API 配置里的单次输出限制，或降低思考深度后再试。"
                     } else if finishReason == "content_filter" {
                         feedback = "服务商的内容过滤中止了这次回复。"
                     } else if incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && emoji == nil {
@@ -223,9 +225,16 @@ struct Chat: View {
                         bubble(lines[i],mine:true).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     liveMessages
-                    Color.clear.frame(height:1).id("end")
-                }.padding(.horizontal,22).padding(.vertical,18)
-            }.scrollDismissesKeyboard(.interactively)
+                    Color.clear.frame(height: 1).frame(maxWidth: .infinity).id("end")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22).padding(.vertical, 18)
+                // Propose the actual chat-column width on the first layout after reopen.
+                .containerRelativeFrame(.horizontal, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .clipped()
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: bot.isRunning) { _, running in
                 if isSelected && running { proxy.scrollTo("end", anchor: .bottom) }

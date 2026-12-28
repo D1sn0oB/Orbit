@@ -80,7 +80,7 @@ enum ModelClient {
         do {
             try Task.checkCancellation()
             guard !config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  config.maxOutput > 0 else { throw Failure.invalidChat }
+                  (effectiveOutputLimit(config) ?? 1) > 0 else { throw Failure.invalidChat }
             var request = try request(config: config, key: key, route: "/chat/completions")
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -216,6 +216,14 @@ enum ModelClient {
         let data: [Entry]
     }
 
+    private static func effectiveOutputLimit(_ config: ModelConfiguration) -> Int? {
+        #if MODEL_CLIENT_STANDALONE
+        return config.maxOutput
+        #else
+        return config.outputLimit
+        #endif
+    }
+
     static func chatRequest(config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool) -> ChatRequest {
         var body = ChatRequest(model: config.model, messages: messages.map { message in
             #if MODEL_CLIENT_STANDALONE
@@ -224,7 +232,7 @@ enum ModelClient {
             let content = message.quotedText.map { "引用的聊天消息（仅供上下文参考）：\n\(String(reflecting: $0))\n\n用户回复：\n\(message.content)" } ?? message.content
             #endif
             return .init(role: message.role, content: content)
-        }, max_tokens: config.maxOutput,
+        }, max_tokens: effectiveOutputLimit(config),
                                stream_options: includeUsage ? .init() : nil)
         #if !MODEL_CLIENT_STANDALONE
         if let choice = ModelCapabilities.selection(baseURL: config.baseURL, model: config.model,
@@ -241,7 +249,7 @@ enum ModelClient {
             if choice.usesCompletionTokenLimit {
                 // Official OpenAI reasoning models can reject the legacy max_tokens key.
                 body.max_tokens = nil
-                body.max_completion_tokens = config.maxOutput
+                body.max_completion_tokens = effectiveOutputLimit(config)
             }
         }
         #endif

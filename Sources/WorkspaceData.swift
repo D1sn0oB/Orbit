@@ -92,6 +92,13 @@ struct ModelConfiguration: Codable, Equatable {
     var model = ""
     var maxOutput = 1024
     var dailyCalls = 20
+    // Optional persisted flags keep pre-0.2.11 workspaces readable and limits enabled.
+    var disablesOutputLimit: Bool? = nil
+    var disablesDailyLimit: Bool? = nil
+    var outputLimit: Int? { disablesOutputLimit == true ? nil : maxOutput }
+    func permitsCall(used: Int, reserving: Int = 0) -> Bool {
+        disablesDailyLimit == true || used < dailyCalls - reserving
+    }
     var reasoningEffort: String? = nil
     var reasoningTransport: String? = nil
     var validURL: Bool {

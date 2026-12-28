@@ -169,7 +169,8 @@ enum ModelCapabilities {
         if active?.effort == "none" { return nil }
         guard active != nil || !known.isEmpty || config.reasoningTransport == endpoint.transport.rawValue else { return nil }
         var quick = config
-        quick.maxOutput = min(config.maxOutput, 256)
+        quick.maxOutput = config.outputLimit.map { min($0, 256) } ?? 256
+        quick.disablesOutputLimit = false
         quick.reasoningTransport = endpoint.transport.rawValue
         switch endpoint {
         case .deepSeek, .openRouter: quick.reasoningEffort = "none"
