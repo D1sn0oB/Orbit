@@ -13,7 +13,8 @@ struct Chat: View {
     let recordProgressUsage: (UUID, Int?) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configure: () -> Void
-    let offerRelay: (String) -> Bool
+    let offerRelay: (String, [ModelAttachment]) -> Bool
+    let openRelayRecord: (UUID) -> Void
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
     let begin: (String?, OrbitReactionEvent?, String?, [ModelAttachment]) throws -> ModelRun
@@ -58,7 +59,7 @@ struct Chat: View {
         guard request == nil, !bot.isRunning, !importingAttachments else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        if attachments.isEmpty && offerRelay(text) { typing = false; return }
+        if offerRelay(text, attachments) { typing = false; return }
         guard bot.modelConfiguration != nil else { configure(); return }
         start(text, attachments: attachments)
     }
@@ -166,6 +167,10 @@ struct Chat: View {
                     }
                 }
             }.frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+            if let id = message.relayID {
+                Button("查看 Bot 交流记录", systemImage: "bubble.left.and.bubble.right") { openRelayRecord(id) }
+                    .buttonStyle(.glass)
+            }
         }
         if !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             bubble(incoming)

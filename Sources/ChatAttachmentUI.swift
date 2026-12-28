@@ -21,7 +21,7 @@ struct ChatAttachmentPicker: View {
                 willPresent()
                 showingPhotos = true
             }
-            Button("文件（JPG、PNG、TXT、PDF）", systemImage: "folder") {
+            Button("文件（最多 12 MiB，支持文档与任意文件）", systemImage: "folder") {
                 willPresent()
                 showingFiles = true
             }
@@ -168,15 +168,27 @@ struct ChatAttachmentPreview: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Text(verbatim: text).textSelection(.enabled)
+                    } else if let data = attachment.originalData {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("原始文件已安全保留（\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))）", systemImage: "doc.richtext")
+                            Text("此格式不在本地解析；可使用右上角导出或系统“快速查看”打开。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     } else {
-                        Text("此附件没有可显示的内容。").foregroundStyle(.secondary)
+                        Text("此附件没有可显示的内容。可在发送后由目标应用处理。").foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
             .navigationTitle("附件预览").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() } }
+            .toolbar {
+                if let data = attachment.originalData {
+                    ShareLink(item: data, preview: SharePreview(attachment.name)) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("导出附件")
+                }
+                Button("完成") { dismiss() }
+            }
         }
     }
 }
@@ -185,8 +197,13 @@ private extension ModelAttachment {
     var kindLabel: String {
         switch mime {
         case "image/jpeg": "JPEG 图片"
-        case "application/pdf": "PDF · 提取的文字"
-        case "text/plain": "TXT 文本"
+        case "application/pdf": "PDF · 本地提取文字"
+        case "text/plain": "文本 · 本地预览"
+        case "text/csv": "CSV · 本地预览"
+        case "text/markdown": "Markdown · 本地预览"
+        case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX · 本地提取文字"
+        case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX · 本地提取单元格"
+        case "audio/mpeg", "audio/mp4", "video/mp4", "video/quicktime": "媒体文件 · 原始内容"
         default: "附件"
         }
     }

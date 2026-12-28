@@ -9,8 +9,9 @@ import UniformTypeIdentifiers
 enum ChatAttachmentImport {
     static let countLimit = 4
     static let documentBatchLimit = 100_000
-    static let fileTypes: [UTType] = [.jpeg, .png, .pdf, UTType(filenameExtension: "txt") ?? .plainText]
-    private static let inputLimit = 12 * 1_048_576
+    static let fileTypes: [UTType] = [.item]
+    static let maxOriginalData = 12 * 1_048_576
+    private static let inputLimit = maxOriginalData
     private static let txtLimit = 1_048_576
     private static let jpegLimit = 1_000_000
     private static let textLimit = 12_000
@@ -21,9 +22,10 @@ enum ChatAttachmentImport {
         let mime: String
         var image: Data? = nil
         var text: String? = nil
+        var originalData: Data? = nil
 
         var attachment: ModelAttachment {
-            ModelAttachment(name: name, mime: mime, imageData: image, extractedText: text)
+            ModelAttachment(name: name, mime: mime, imageData: image, extractedText: text, originalData: originalData)
         }
     }
 
@@ -43,8 +45,8 @@ enum ChatAttachmentImport {
 
         var errorDescription: String? {
             switch self {
-            case .unsupported: return "文件仅支持 JPG、PNG、TXT 和 PDF。"
-            case .tooLarge: return "附件过大。图片和 PDF 上限为 12 MiB，TXT 上限为 1 MiB。"
+            case .unsupported: return "无法识别此附件类型。支持图片、PDF、文本、CSV/Markdown、DOCX/XLSX，并保留其他文件的原始内容。"
+            case .tooLarge: return "附件超过 12 MiB 上限。"
             case .image: return "无法导入此图片。请使用可正常打开的静态照片或 JPG、PNG 文件。"
             case .pdf: return "无法读取此 PDF，文件可能已加密或损坏。"
             case .noText: return "找不到可提取的文字。扫描版 PDF 不做 OCR。"
@@ -68,33 +70,41 @@ enum ChatAttachmentImport {
     private static func loadFile(_ url: URL) throws -> Payload {
         try Task.checkCancellation()
         let ext = url.pathExtension.lowercased()
-        guard ["jpg", "jpeg", "png", "txt", "pdf"].contains(ext) else { throw Issue.unsupported }
+        let knownText = ["txt", "csv", "tsv", "md", "markdown", "json", "xml", "html", "htm", "swift", "m", "mm", "h", "hpp", "c", "cc", "cpp", "py", "js", "ts", "tsx", "jsx", "java", "kt", "rs", "go", "rb", "sh", "yaml", "yml", "toml", "ini", "log", "rtf"]
+        guard !ext.isEmpty else { throw Issue.unsupported }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var error: NSError?
         var result: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-            result = Result { try read(file, limit: ext == "txt" ? txtLimit : inputLimit) }
+            result = Result { try read(file, limit: knownText.contains(ext) ? txtLimit : inputLimit) }
         }
         guard let result else { throw Issue.unreadable }
         let data = try result.get()
         try Task.checkCancellation()
         switch ext {
-        case "txt":
-            let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-            guard let text = String(data: data, encoding: hasUTF16BOM ? .utf16 : .utf8),
-                  !text.unicodeScalars.contains(where: { $0.value < 32 && ![9, 10, 12, 13].contains($0.value) })
-            else { throw Issue.textEncoding }
-            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty else { throw Issue.noText }
-            guard !exceedsTextLimit(clean, remaining: textLimit) else { throw Issue.tooMuchText }
-            return Payload(name: url.lastPathComponent, mime: "text/plain", text: clean)
+        case "jpg", "jpeg", "png", "heic", "heif":
+            let name = safeName(url.lastPathComponent, fallback: "image.\(ext == "png" ? "png" : "jpg")")
+            return try normalizedImage(data, name: name, allowingHEIF: true)
         case "pdf":
-            return Payload(name: url.lastPathComponent, mime: "application/pdf", text: try extractPDF(data))
+            let extracted = try? extractPDF(data)
+            return Payload(name: safeName(url.lastPathComponent, fallback: "document.pdf"), mime: "application/pdf", text: extracted, originalData: data)
         default:
-            let name = url.deletingPathExtension().lastPathComponent + ".jpg"
-            return try normalizedImage(data, name: name, allowingHEIF: false)
+            let name = safeName(url.lastPathComponent, fallback: "attachment.\(ext)")
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+            let extracted = OrbitDocumentExtract.text(data: data, ext: ext)
+            return Payload(name: name, mime: mime, text: extracted, originalData: data)
         }
+    }
+
+    private static func safeName(_ raw: String, fallback: String) -> String {
+        let cleaned = raw.precomposedStringWithCanonicalMapping
+            .replacingOccurrences(of: "\0", with: "")
+            .components(separatedBy: CharacterSet(charactersIn: "/\\\\:\r\n"))
+            .joined(separator: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = cleaned.isEmpty || cleaned == "." || cleaned == ".." ? fallback : cleaned
+        return String(value.prefix(180))
     }
 
     private static func read(_ url: URL, limit: Int) throws -> Data {

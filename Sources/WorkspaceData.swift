@@ -121,6 +121,7 @@ struct ModelMessage: Codable, Equatable {
     var quotedText: String? = nil
     var providerRequestID: String? = nil
     var attachments: [ModelAttachment]? = nil
+    var relayID: UUID? = nil
 }
 
 struct ModelUsage: Codable, Equatable {
@@ -272,6 +273,7 @@ struct ModelAttachment: Identifiable, Codable, Equatable {
     let mime: String
     var imageData: Data? = nil
     var extractedText: String? = nil
+    var originalData: Data? = nil
 }
 
 struct RelayEntry: Identifiable, Codable, Equatable {
@@ -283,4 +285,12 @@ struct RelayEntry: Identifiable, Codable, Equatable {
     let asksReply: Bool
     var status: String
     var reply: String? = nil
+    var turns: [RelayTurn]? = nil
+    var attachments: [ModelAttachment]? = nil
+}
+
+struct RelayTurn: Identifiable, Codable, Equatable {
+    var id = UUID()
+    let senderID: UUID
+    let text: String
 }
