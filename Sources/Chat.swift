@@ -51,7 +51,7 @@ struct Chat: View {
             request = Task { @MainActor in
                 var usage: Int? = nil
                 var reply = OrbitPublicReply()
-                var reactionHeader = OrbitReactionHeader()
+                var reactionHeader = OrbitReactionHeader(allowsSilence: reaction != nil)
                 var completed = false
                 do {
                     usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false) { delta in
@@ -72,7 +72,7 @@ struct Chat: View {
                 }
                 incoming += reply.drain()
                 let emoji = completed ? reactionHeader.emoji : nil
-                if completed && incoming.isEmpty && emoji == nil { feedback = "模型未返回正文。" }
+                if completed && reaction == nil && incoming.isEmpty && emoji == nil { feedback = "模型未返回正文。" }
                 finish(run.job, incoming, usage, run.reactionIndex, emoji)
                 incoming = ""; request = nil
             }

@@ -184,17 +184,25 @@ struct OrbitReactionHeader {
     static let prefix = "[[ORBIT_REACT]] "
     private var buffer = ""
     private var done = false
+    var allowsSilence = false
     private(set) var emoji: String?
+    private(set) var silent = false
+
+    private mutating func accept(_ candidate: String) {
+        if allowsSilence && candidate == "NONE" { silent = true }
+        else if Self.palette.contains(candidate) { emoji = candidate }
+    }
 
     mutating func push(_ delta: String) -> String {
+        guard !silent else { return "" }
         guard !done else { return delta }
         buffer += delta
         if buffer.hasPrefix(Self.prefix), let newline = buffer.firstIndex(where: \.isNewline) {
             let candidate = buffer[..<newline].dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespaces)
-            if Self.palette.contains(candidate) { emoji = candidate }
+            accept(candidate)
             let body = String(buffer[buffer.index(after: newline)...])
             done = true; buffer = ""
-            return body
+            return silent ? "" : body
         }
         if buffer.count <= 64 && (Self.prefix.hasPrefix(buffer) || buffer.hasPrefix(Self.prefix)) { return "" }
         return drain()
@@ -204,7 +212,7 @@ struct OrbitReactionHeader {
         defer { buffer = ""; done = true }
         if buffer.hasPrefix(Self.prefix) {
             let candidate = buffer.dropFirst(Self.prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            if Self.palette.contains(candidate) { emoji = candidate }
+            accept(candidate)
             return ""
         }
         return buffer
