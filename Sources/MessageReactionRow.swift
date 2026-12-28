@@ -15,10 +15,15 @@ struct MessageReactionRow<Bubble: View>: View {
     @State private var showingReport = false
     @State private var topSpace: CGFloat = 0
     @State private var bottomSpace: CGFloat = 0
+    @State private var menuHeight: CGFloat = 260
 
     private func showMenu() {
         // Use the message's visible edges; the system clamps horizontal placement to its window.
-        edge = bottomSpace >= 340 || bottomSpace >= topSpace ? .top : .bottom
+        let preferred: CGFloat = message.role == "user" ? 256 : 380
+        let needed = preferred + (message.userReaction == nil ? 0 : 44)
+        let below = bottomSpace >= needed || bottomSpace >= topSpace
+        edge = below ? .top : .bottom
+        menuHeight = min(needed, max(136, (below ? bottomSpace : topSpace) - 24))
         showing = true
     }
 
@@ -65,7 +70,8 @@ struct MessageReactionRow<Bubble: View>: View {
             bottomSpace = max(0, height - frame.maxY - (window?.safeAreaInsets.bottom ?? 0))
         }
         .popover(isPresented: $showing, attachmentAnchor: .rect(.bounds), arrowEdge: edge) {
-            VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(43), spacing: 3), count: 6), spacing: 3) {
                     ForEach(OrbitReactionHeader.palette, id: \.self) { emoji in
                         Button {
@@ -80,8 +86,7 @@ struct MessageReactionRow<Bubble: View>: View {
                     }
                 }
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                         operation("回复", icon: "arrowshape.turn.up.left") { openAfterMenu(reply) }
                         operation("复制", icon: "doc.on.doc") { UIPasteboard.general.string = message.content; showing = false }
                         operation("选择文本", icon: "text.cursor") { openAfterMenu { showingText = true } }
@@ -94,15 +99,16 @@ struct MessageReactionRow<Bubble: View>: View {
                                 if let id = message.providerRequestID { UIPasteboard.general.string = id }
                                 showing = false
                             }.disabled(message.providerRequestID == nil)
-                            operation("举报", icon: "flag") { openAfterMenu { showingReport = true } }
+                            operation("举报", icon: "flag") { openAfterMenu { copiedReport = false; showingReport = true } }
                         }
                         if let emoji = message.userReaction {
                             operation("移除我的表情", icon: "minus.circle") { showing = false; apply(emoji) }
                         }
-                    }
-                }.frame(height: CGFloat((mine ? 3 : 6) + (message.userReaction == nil ? 0 : 1)) * 39)
-            }.padding(12).frame(width: 300)
-             .presentationCompactAdaptation(.popover)
+                }
+              }.padding(12)
+            }
+            .frame(width: 300, height: menuHeight)
+            .presentationCompactAdaptation(.popover)
         }
         .sheet(isPresented: $showingText) {
             NavigationStack {
@@ -117,18 +123,40 @@ struct MessageReactionRow<Bubble: View>: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("Orbit 没有举报服务器。此处仅准备一份包含所选消息的报告，不会自动发送；请自行选择分享对象。")
                         Text(message.content).textSelection(.enabled).foregroundStyle(.secondary)
-                        ShareLink(item: report) { Label("分享举报报告", systemImage: "square.and.arrow.up") }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
-                }.navigationTitle("举报").navigationBarTitleDisplayMode(.inline)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { copyReportButton; shareReportButton }
+                        VStack { copyReportButton; shareReportButton }
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                }
+                .navigationTitle("举报").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("完成") { showingReport = false } }
             }
         }
     }
 
+    @State private var copiedReport = false
+    private var copyReportButton: some View {
+        Button(copiedReport ? "已复制报告" : "复制报告", systemImage: copiedReport ? "checkmark" : "doc.on.doc") {
+            UIPasteboard.general.string = report
+            copiedReport = true
+        }
+    }
+
+    private var shareReportButton: some View {
+        ShareLink(item: report) { Label("分享举报报告", systemImage: "square.and.arrow.up") }
+    }
+
     private func operation(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .frame(maxWidth: .infinity, minHeight: 39, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }

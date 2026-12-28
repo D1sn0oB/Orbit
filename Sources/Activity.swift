@@ -48,15 +48,30 @@ private struct WorkingPose: View {
 struct WorkLine: View {
     let bot: Bot
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var dim = false
+    @State private var started = Date()
     var body: some View {
         HStack(spacing: 9) {
             ActivityPortrait(bot:bot, size:27, active:true)
-            Text(bot.progressText.isEmpty ? "正在处理" : bot.progressText)
+            let caption = bot.progressText.isEmpty ? "正在处理" : bot.progressText
+            Text(caption)
                 .font(.body).lineLimit(1)
-                .foregroundStyle(Color.primary.opacity(dim && !reduced ? 0.4 : 0.95))
-                .animation(reduced ? nil : .easeInOut(duration: 1.15).repeatForever(autoreverses:true),value:dim)
-                .onAppear { dim = true }
+                .foregroundStyle(.primary.opacity(0.88))
+                .overlay {
+                    if !reduced {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                            let phase = max(0, context.date.timeIntervalSince(started)).truncatingRemainder(dividingBy: 2.8) / 2.8
+                            let x = -0.38 + phase * 1.76
+                            LinearGradient(colors: [.clear, Color(uiColor: .systemBackground).opacity(0.32), .clear],
+                                           startPoint: UnitPoint(x: CGFloat(x - 0.25), y: 0.5),
+                                           endPoint: UnitPoint(x: CGFloat(x + 0.25), y: 0.5))
+                        }
+                        .mask { Text(caption).font(.body).lineLimit(1) }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .contentTransition(.opacity)
+                .animation(reduced ? nil : .easeInOut(duration: 0.22), value: caption)
             Spacer(minLength: 0)
         }.padding(.leading,4).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
     }
