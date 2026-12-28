@@ -60,10 +60,14 @@ struct WorkLine: View {
                     if !reduced {
                         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                             let phase = max(0, context.date.timeIntervalSince(started)).truncatingRemainder(dividingBy: 2.8) / 2.8
+                            let breath = (1 - cos(phase * 2 * .pi)) * 0.5
                             let x = -0.38 + phase * 1.76
-                            LinearGradient(colors: [.clear, Color(uiColor: .systemBackground).opacity(0.32), .clear],
-                                           startPoint: UnitPoint(x: CGFloat(x - 0.25), y: 0.5),
-                                           endPoint: UnitPoint(x: CGFloat(x + 0.25), y: 0.5))
+                            ZStack {
+                                Color(uiColor: .systemBackground).opacity(0.17 * breath)
+                                LinearGradient(colors: [.clear, Color(uiColor: .systemBackground).opacity(0.24), .clear],
+                                               startPoint: UnitPoint(x: CGFloat(x - 0.25), y: 0.5),
+                                               endPoint: UnitPoint(x: CGFloat(x + 0.25), y: 0.5))
+                            }
                         }
                         .mask { Text(caption).font(.body).lineLimit(1) }
                         .allowsHitTesting(false)
