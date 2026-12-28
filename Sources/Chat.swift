@@ -3,6 +3,7 @@ import SwiftUI
 struct Chat: View {
     let bot: Bot
     let isSelected: Bool
+    let columnWidth: CGFloat
     let peers: [Bot]
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
@@ -19,6 +20,7 @@ struct Chat: View {
     let react: (Int, String?) -> Void
     @State private var request: Task<Void, Never>?
     @State private var incoming = ""
+    @State private var scrollPosition = ScrollPosition()
     @State private var feedback = ""
     @State private var draft = ""
     @State private var quote: String?
@@ -168,8 +170,7 @@ struct Chat: View {
         return initial + lines + bot.modelHistory.map(\.content)
     }
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
+        ScrollView(.vertical) {
                 VStack(alignment:.leading,spacing:17) {
                     Text(bot.modelConfiguration?.model ?? (bot.showsDemoConversation ? "界面样例 · 未连接 API" : "未配置 API")).font(.caption).foregroundStyle(.tertiary).frame(maxWidth:.infinity)
                     if sample {
@@ -225,23 +226,22 @@ struct Chat: View {
                         bubble(lines[i],mine:true).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     liveMessages
-                    Color.clear.frame(height: 1).frame(maxWidth: .infinity).id("end")
+                    Color.clear.frame(height: 1).accessibilityHidden(true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 22).padding(.vertical, 18)
-                // Propose the actual chat-column width on the first layout after reopen.
-                .containerRelativeFrame(.horizontal, alignment: .leading)
+                .frame(width: columnWidth, alignment: .leading)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .scrollPosition($scrollPosition)
+            .defaultScrollAnchor(.bottomLeading, for: .initialOffset)
             .clipped()
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { scrollPosition.scrollTo(edge: .bottom) } }
             .onChange(of: bot.isRunning) { _, running in
-                if isSelected && running { proxy.scrollTo("end", anchor: .bottom) }
+                if isSelected && running { scrollPosition.scrollTo(edge: .bottom) }
             }
-            .onChange(of: incoming.isEmpty) { _, empty in if isSelected && !empty { proxy.scrollTo("end", anchor: .bottom) } }
-            .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { proxy.scrollTo("end",anchor:.bottom) } }
-        }
+            .onChange(of: incoming.isEmpty) { _, empty in if isSelected && !empty { scrollPosition.scrollTo(edge: .bottom) } }
+            .onChange(of:lines.count) { _,_ in withAnimation(.spring(response:0.4,dampingFraction:0.85)) { scrollPosition.scrollTo(edge: .bottom) } }
         .safeAreaInset(edge: .bottom) {
             if isSelected {
             VStack(alignment: .leading, spacing: 6) {

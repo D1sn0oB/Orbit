@@ -336,8 +336,8 @@ struct Home: View {
         }
     }
 
-    private func conversation(_ bot: Bot) -> some View {
-        Chat(bot: bot, isSelected: bot.id == current.id, peers: partners(bot), panel: $panel,
+    private func conversation(_ bot: Bot, width: CGFloat) -> some View {
+        Chat(bot: bot, isSelected: bot.id == current.id, columnWidth: width, peers: partners(bot), panel: $panel,
              openThread: { openThread(with: $0) }, goToBot: go,
              progress: { updateModelStatus(bot.id, job: $0, text: $1) },
              charge: { try chargeModelCall(bot.id, job: $0, reserve: $1) },
@@ -360,11 +360,18 @@ struct Home: View {
 
     private var detail: some View {
             NavigationStack {
-                ZStack {
-                    ForEach(bots) { bot in conversation(bot) }
-                    if visibleBots.isEmpty {
-                        ContentUnavailableView("没有可见的 Bot", systemImage: "bubble.left.and.bubble.right", description: Text("点击＋创建，或从筛选中选择显示已隐藏。"))
+                GeometryReader { column in
+                    ZStack(alignment: .topLeading) {
+                        ForEach(bots) { bot in
+                            conversation(bot, width: column.size.width)
+                        }
+                        if visibleBots.isEmpty {
+                            ContentUnavailableView("没有可见的 Bot", systemImage: "bubble.left.and.bubble.right", description: Text("点击＋创建，或从筛选中选择显示已隐藏。"))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
+                    .frame(width: column.size.width, height: column.size.height, alignment: .topLeading)
+                    .clipped()
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
