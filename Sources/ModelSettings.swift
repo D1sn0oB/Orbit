@@ -37,6 +37,12 @@ struct ModelSettings: View {
                         get: { config.acceptsImages },
                         set: { config.visionModel = $0 ? config.model : nil }
                     )).disabled(config.model.isEmpty)
+                    Toggle("允许模型调用 Bot 交流工具", isOn: Binding(
+                        get: { config.disablesBotTools != true },
+                        set: { config.disablesBotTools = !$0 }
+                    ))
+                    Text("同组 Bot 可使用。若接口不支持工具调用，可关闭这个选项，仍可手动转达。")
+                        .font(.caption).foregroundStyle(.secondary)
                 } footer: { Text("仅在服务商确认此模型支持视觉时开启；图片会发给该 API。TXT 和 PDF 仅发送提取出的文本。旧附件不会随每轮请求自动重发。") }
                 Section {
                     Toggle("限制每日请求次数", isOn: Binding(

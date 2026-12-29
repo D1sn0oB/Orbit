@@ -4,6 +4,7 @@ struct RelaySheet: View {
     let sender: Bot
     let recipients: [Bot]
     let preset: RelayPreset?
+    let authoredByBot: Bool
     private let send: (UUID, String, Bool, [ModelAttachment]) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -18,12 +19,13 @@ struct RelaySheet: View {
     @State private var preview: ModelAttachment?
     let recentFiles: [ModelAttachment]
 
-    init(sender: Bot, recipients: [Bot], preset: RelayPreset? = nil,
+    init(sender: Bot, recipients: [Bot], preset: RelayPreset? = nil, authoredByBot: Bool = false,
          initialFiles: [ModelAttachment] = [], recentFiles: [ModelAttachment] = [],
          send: @escaping (UUID, String, Bool, [ModelAttachment]) async throws -> Void) {
         self.sender = sender
         self.recipients = recipients
         self.preset = preset
+        self.authoredByBot = authoredByBot
         self.send = send
         self.recentFiles = recentFiles
         _files = State(initialValue: initialFiles)
@@ -70,6 +72,10 @@ struct RelaySheet: View {
                     Text("仅通知只写入本机记录，不调用模型。询问并等待回复会调用双方的模型，分别计入各自的用量，并可能产生 API 费用。")
                 }
                 Section {
+                    if authoredByBot {
+                        Text("这是 \(sender.name) 自己提出的消息。你可以编辑，或取消不发。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     TextField("输入要转达的内容", text: $text, axis: .vertical)
                         .lineLimit(3...8)
                 } header: {
@@ -95,7 +101,7 @@ struct RelaySheet: View {
                   footer: { Text("只共享这里列出的附件。询问时，选中的接收方 API 会收到可读的图片或提取文字；其它原件仅保存在本机，可从交流记录取用。") }
             }
             .disabled(isSending)
-            .navigationTitle("转达给同组 Bot")
+            .navigationTitle(authoredByBot ? "确认 Bot 的交流请求" : "转达给同组 Bot")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -13,7 +13,7 @@ struct Chat: View {
     let recordProgressUsage: (UUID, Int?) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configure: () -> Void
-    let offerRelay: (String, [ModelAttachment]) -> Bool
+    let offerPeerTool: (OrbitModelToolCall, [ModelAttachment]) -> Bool
     let openRelayRecord: (UUID) -> Void
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
@@ -59,7 +59,6 @@ struct Chat: View {
         guard request == nil, !bot.isRunning, !importingAttachments else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        if offerRelay(text, attachments) { typing = false; return }
         guard bot.modelConfiguration != nil else { configure(); return }
         start(text, attachments: attachments)
     }
@@ -77,6 +76,7 @@ struct Chat: View {
                 var reply = OrbitPublicReply(acceptsReaction: run.reactionIndex != nil, allowsSilence: reaction != nil)
                 var completed = false
                 var finishReason: String?
+                var peerCall: OrbitModelToolCall?
                 do {
                     try Task.checkCancellation()
                     // The optional progress request never receives this turn's attachment data.
@@ -93,7 +93,9 @@ struct Chat: View {
                     }
                     try Task.checkCancellation()
                     guard try charge(run.job, 0) else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
-                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false, onRequestID: { requestID = $0 }, onFinishReason: { finishReason = $0 }) { delta in
+                    usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false,
+                        tools: run.peerToolsEnabled ? [.contactPeer] : [], onRequestID: { requestID = $0 },
+                        onFinishReason: { finishReason = $0 }, onToolCall: { peerCall = $0 }) { delta in
                         let part = reply.push(delta)
                         if let status = part.statuses.last { progress(run.job, status) }
                         if !part.text.isEmpty {
@@ -104,10 +106,13 @@ struct Chat: View {
                     else { completed = true }
                 } catch {
                     feedback = Task.isCancelled ? "已停止生成。" : error.localizedDescription
+                    if run.peerToolsEnabled, (error as? ModelClient.Failure) == .rejected {
+                        feedback += " 若此接口不支持工具调用，可在 API 配置关闭 Bot 交流工具。"
+                    }
                 }
                 incoming += reply.drain()
                 let emoji = completed ? reply.emoji : nil
-                if completed && reaction == nil {
+                if completed && reaction == nil && peerCall == nil {
                     if finishReason == "length" {
                         feedback = run.config.outputLimit == nil
                             ? "本次达到服务商的输出上限。可降低思考深度或换模型后再试。"
@@ -120,6 +125,12 @@ struct Chat: View {
                 }
                 finish(run.job, incoming, usage, run.reactionIndex, emoji, requestID)
                 incoming = ""; request = nil
+                if completed, let peerCall {
+                    typing = false
+                    if !offerPeerTool(peerCall, attachments) {
+                        feedback = "Bot 提出的交流请求缺少有效对象或消息，未发给任何 Bot。"
+                    }
+                }
             }
         } catch { feedback = error.localizedDescription }
     }

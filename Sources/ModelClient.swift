@@ -71,9 +71,11 @@ enum ModelClient {
     static func stream(
         config: ModelConfiguration, key: String, messages: [ModelMessage], includeUsage: Bool,
         timeout: TimeInterval? = nil,
+        tools: [OrbitModelTool] = [],
         onConnected: @MainActor () -> Void = {},
         onRequestID: @MainActor (String) -> Void = { _ in },
         onFinishReason: @MainActor (String) -> Void = { _ in },
+        onToolCall: @MainActor (OrbitModelToolCall) -> Void = { _ in },
         onText: @MainActor (String) -> Void
     ) async throws -> Int? {
         #if canImport(Darwin)
@@ -85,7 +87,7 @@ enum ModelClient {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            let body = Self.chatRequest(config: config, messages: messages, includeUsage: includeUsage)
+            let body = Self.chatRequest(config: config, messages: messages, includeUsage: includeUsage, tools: tools)
             guard let encoded = try? JSONEncoder().encode(body) else { throw Failure.encoding }
             request.httpBody = encoded
 
@@ -102,7 +104,8 @@ enum ModelClient {
                 onConnected()
                 if let requestID { onRequestID(requestID) }
             }
-            return try await consumeSSE(bytes, onFinishReason: onFinishReason, onText: onText)
+            return try await consumeSSE(bytes, tools: tools, onFinishReason: onFinishReason,
+                                        onToolCall: onToolCall, onText: onText)
         } catch {
             throw safeError(error)
         }
@@ -224,7 +227,10 @@ enum ModelClient {
         #endif
     }
 
-    static func chatRequest(config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool) -> ChatRequest {
+    static func chatRequest(
+        config: ModelConfiguration, messages: [ModelMessage], includeUsage: Bool,
+        tools: [OrbitModelTool] = []
+    ) -> ChatRequest {
         var body = ChatRequest(model: config.model, messages: messages.map { message in
             #if MODEL_CLIENT_STANDALONE
             let content = message.content
@@ -248,7 +254,8 @@ enum ModelClient {
             return .init(role: message.role, content: combined, parts: parts)
             #endif
         }, max_tokens: effectiveOutputLimit(config),
-                               stream_options: includeUsage ? .init() : nil)
+                               stream_options: includeUsage ? .init() : nil,
+                               tools: tools.isEmpty ? nil : tools)
         #if !MODEL_CLIENT_STANDALONE
         if let choice = ModelCapabilities.selection(baseURL: config.baseURL, model: config.model,
                                                     effort: config.reasoningEffort, transport: config.reasoningTransport) {
@@ -299,6 +306,7 @@ enum ModelClient {
         var max_completion_tokens: Int? = nil
         let stream = true
         let stream_options: StreamOptions?
+        var tools: [OrbitModelTool]? = nil
         var reasoning_effort: String? = nil
         var thinking: Thinking? = nil
         var reasoning: Reasoning? = nil
@@ -306,7 +314,10 @@ enum ModelClient {
 
     private struct Chunk: Decodable {
         struct Choice: Decodable {
-            struct Delta: Decodable { let content: String? }
+            struct Delta: Decodable {
+                let content: String?
+                let tool_calls: [OrbitModelToolAccumulator.Delta]?
+            }
             let index: Int?
             let delta: Delta?
             let finish_reason: String?
@@ -377,11 +388,15 @@ enum ModelClient {
 
     // Kept separate from URLSession so framing, decoding and cancellation can be checked offline.
     static func consumeSSE<Bytes: AsyncSequence>(
-        _ bytes: Bytes, onFinishReason: @MainActor (String) -> Void = { _ in },
+        _ bytes: Bytes, tools: [OrbitModelTool] = [],
+        onFinishReason: @MainActor (String) -> Void = { _ in },
+        onToolCall: @MainActor (OrbitModelToolCall) -> Void = { _ in },
         onText: @MainActor (String) -> Void
     ) async throws -> Int? where Bytes.Element == UInt8 {
         var framer = SSEFramer()
         var total: Int?
+        var tool = OrbitModelToolAccumulator()
+        var toolCallEmitted = false
         let decoder = JSONDecoder()
         try Task.checkCancellation()
         for try await byte in bytes {
@@ -389,13 +404,30 @@ enum ModelClient {
             guard let event = try framer.push(byte) else { continue }
             if event.isError { throw Failure.providerError }
             let payload = String(decoding: event.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if payload == "[DONE]" { return total }
+            if payload == "[DONE]" {
+                if !toolCallEmitted, let call = tool.completedCall(allowing: tools) {
+                    toolCallEmitted = true
+                    try await MainActor.run {
+                        try Task.checkCancellation()
+                        onToolCall(call)
+                    }
+                }
+                return total
+            }
             if payload.isEmpty { continue }
             guard let chunk = try? decoder.decode(Chunk.self, from: event.data) else { throw Failure.invalidStream }
             if chunk.error != nil { throw Failure.providerError }
             if let count = chunk.usage?.total_tokens, count >= 0 { total = count }
             let primary = chunk.choices?.first { ($0.index ?? 0) == 0 }
-            if let reason = primary?.finish_reason { await MainActor.run { onFinishReason(reason) } }
+            if !tools.isEmpty, let deltas = primary?.delta?.tool_calls { tool.append(deltas) }
+            if let reason = primary?.finish_reason {
+                tool.finish(reason)
+                await MainActor.run { onFinishReason(reason) }
+                if !toolCallEmitted, let call = tool.completedCall(allowing: tools) {
+                    toolCallEmitted = true
+                    await MainActor.run { onToolCall(call) }
+                }
+            }
             if let text = primary?.delta?.content,
                !text.isEmpty {
                 try await MainActor.run {

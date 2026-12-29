@@ -102,6 +102,7 @@ struct ModelConfiguration: Codable, Equatable {
     }
     var visionModel: String? = nil
     var acceptsImages: Bool { visionModel == model && !model.isEmpty }
+    var disablesBotTools: Bool? = nil
     var reasoningEffort: String? = nil
     var reasoningTransport: String? = nil
     var validURL: Bool {
@@ -142,6 +143,7 @@ struct ModelRun {
     let messages: [ModelMessage]
     let job: UUID
     var reactionIndex: Int? = nil
+    var peerToolsEnabled = false
 }
 
 struct ModelIssue: LocalizedError {
