@@ -1,7 +1,10 @@
+import CoreTransferable
+import Foundation
 import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct ChatAttachmentPicker: View {
     @Binding var attachments: [ModelAttachment]
@@ -10,29 +13,55 @@ struct ChatAttachmentPicker: View {
     let willPresent: () -> Void
     @State private var photos = [PhotosPickerItem]()
     @State private var showingPhotos = false
-    @State private var showingFiles = false
+    @State private var fileSelection: FileSelection?
     @State private var job: Task<Void, Never>?
+
+    private enum FileSelection: String, Identifiable {
+        case single, multiple
+        var id: Self { self }
+    }
 
     private var slots: Int { max(0, ChatAttachmentImport.countLimit - attachments.count) }
 
     var body: some View {
-        Menu {
-            Button("照片图库", systemImage: "photo.on.rectangle") {
-                willPresent()
-                showingPhotos = true
+        ZStack {
+            Menu {
+                Button("从文件添加（最多 12 MiB）", systemImage: "doc") {
+                    willPresent()
+                    fileSelection = .single
+                }
+                if slots > 1 {
+                    Button("从文件多选…", systemImage: "folder") {
+                        willPresent()
+                        fileSelection = .multiple
+                    }
+                }
+                Button("照片图库", systemImage: "photo.on.rectangle") {
+                    willPresent()
+                    showingPhotos = true
+                }
+            } label: {
+                Image(systemName: "paperclip")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Circle())
             }
-            Button("文件（最多 12 MiB，支持文档与任意文件）", systemImage: "folder") {
-                willPresent()
-                showingFiles = true
-            }
-        } label: {
-            Image(systemName: "paperclip")
-                .font(.title3.weight(.semibold))
-                .frame(width: 44, height: 44)
-                .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+            .accessibilityLabel("添加附件")
+            .disabled(loading || slots == 0)
         }
-        .accessibilityLabel("添加附件")
-        .disabled(loading || slots == 0)
+        .sheet(item: $fileSelection) { selection in
+            ChatFilesPicker(multiple: selection == .multiple) { urls in
+                fileSelection = nil
+                guard let urls else { return }  // User cancelled.
+                guard !urls.isEmpty else {
+                    notice = "文件选择器未返回所选文件。请尝试单选，或先将文件下载到本机。"
+                    return
+                }
+                load(urls, filename: { ChatAttachmentImport.filename($0.lastPathComponent) }) {
+                    try await ChatAttachmentImport.file($0)
+                }
+            }
+        }
         .photosPicker(isPresented: $showingPhotos, selection: $photos,
                       maxSelectionCount: max(1, slots), selectionBehavior: .ordered,
                       matching: .images, preferredItemEncoding: .current)
@@ -46,20 +75,11 @@ struct ChatAttachmentPicker: View {
                 return photo.payload
             }
         }
-        .fileImporter(isPresented: $showingFiles, allowedContentTypes: ChatAttachmentImport.fileTypes,
-                      allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): load(urls) { try await ChatAttachmentImport.file($0) }
-            case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError {
-                    notice = ChatAttachmentImport.Issue.unreadable.errorDescription
-                }
-            }
-        }
         .onDisappear { job?.cancel(); job = nil; loading = false }
     }
 
-    private func load<Item>(_ items: [Item], using importItem: @escaping (Item) async throws -> ChatAttachmentImport.Payload) {
+    private func load<Item>(_ items: [Item], filename: @escaping (Item) -> String? = { _ in nil },
+                            using importItem: @escaping (Item) async throws -> ChatAttachmentImport.Payload) {
         guard !items.isEmpty, job == nil else { return }
         let capacity = slots
         loading = true
@@ -81,14 +101,51 @@ struct ChatAttachmentPicker: View {
                 } catch {
                     guard !Task.isCancelled else { return }
                     let description = (error as? ChatAttachmentImport.Issue)?.errorDescription
-                        ?? "无法导入所选附件。请确认文件可打开且未超过大小限制。"
-                    if !issues.contains(description) { issues.append(description) }
+                        ?? ChatAttachmentImport.Issue.unreadable.errorDescription
+                        ?? "无法导入所选附件。"
+                    let message = filename(item).map { "\($0)：\(description)" } ?? description
+                    if !issues.contains(message) { issues.append(message) }
                 }
             }
             if items.count > capacity { issues.append("每条消息最多添加 \(ChatAttachmentImport.countLimit) 个附件，已跳过多选的文件。") }
             notice = issues.isEmpty ? nil : issues.joined(separator: "\n")
             loading = false
             job = nil
+        }
+    }
+}
+
+/// Use the native picker in open-in-place mode so we can enforce import limits before copying bytes.
+private struct ChatFilesPicker: UIViewControllerRepresentable {
+    let multiple: Bool
+    let complete: ([URL]?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(complete: complete) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: ChatAttachmentImport.fileTypes, asCopy: false)
+        picker.allowsMultipleSelection = multiple
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private var complete: (([URL]?) -> Void)?
+
+        init(complete: @escaping ([URL]?) -> Void) { self.complete = complete }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
+
+        private func finish(_ urls: [URL]?) {
+            let callback = complete
+            complete = nil
+            callback?(urls)
         }
     }
 }
@@ -162,6 +219,8 @@ struct ChatAttachmentPreview: View {
                     if let data = attachment.imageData, let image = UIImage(data: data) {
                         Image(uiImage: image).resizable().scaledToFit()
                             .accessibilityLabel(Text(verbatim: attachment.name))
+                        Text("图片已转换为 JPEG 并移除源文件元数据。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     } else if let text = attachment.extractedText {
                         if attachment.mime == "application/pdf" {
                             Text("仅显示 PDF 提取的文字，不含页面图像，不做 OCR。")
@@ -170,12 +229,12 @@ struct ChatAttachmentPreview: View {
                         Text(verbatim: text).textSelection(.enabled)
                     } else if let data = attachment.originalData {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label("原始文件已安全保留（\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))）", systemImage: "doc.richtext")
-                            Text("此格式不在本地解析；可使用右上角导出或系统“快速查看”打开。")
+                            Label("原始文件已保留在 Orbit（\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))）", systemImage: "doc")
+                            Text("没有可供模型读取的内容，原始文件不会发送给模型。可通过右上角的分享按钮保存原件或交给其他应用。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("此附件没有可显示的内容。可在发送后由目标应用处理。").foregroundStyle(.secondary)
+                        Text("此附件没有可显示的内容。").foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -183,9 +242,10 @@ struct ChatAttachmentPreview: View {
             }
             .navigationTitle("附件预览").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let data = attachment.originalData {
-                    ShareLink(item: data, preview: SharePreview(attachment.name)) { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("导出附件")
+                if let data = attachment.originalData, data.count <= ChatAttachmentImport.maxOriginalData {
+                    ShareLink(item: ChatAttachmentShare(name: ChatAttachmentImport.filename(attachment.name), data: data),
+                              preview: SharePreview(attachment.name)) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("分享原始文件")
                 }
                 Button("完成") { dismiss() }
             }
@@ -193,17 +253,52 @@ struct ChatAttachmentPreview: View {
     }
 }
 
+private struct ChatAttachmentShare: Transferable {
+    let name: String
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { item in
+            // Do not pass a live picker URL or persisted workspace file to another app.
+            // Create a protected temporary copy only when a share target requests it.
+            let manager = FileManager.default
+            let root = manager.temporaryDirectory.appendingPathComponent("OrbitAttachmentShares", isDirectory: true)
+            try manager.createDirectory(at: root, withIntermediateDirectories: true)
+            let now = Date()
+            if let previous = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                for folder in previous where UUID(uuidString: folder.lastPathComponent) != nil {
+                    if let modified = try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                       now.timeIntervalSince(modified) > 86_400 {
+                        try? manager.removeItem(at: folder)
+                    }
+                }
+            }
+            let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+            let file = folder.appendingPathComponent(item.name, isDirectory: false)
+            do {
+                try item.data.write(to: file, options: [.atomic, .completeFileProtection])
+                return SentTransferredFile(file)
+            } catch {
+                try? manager.removeItem(at: folder)
+                throw error
+            }
+        }
+        .suggestedFileName { $0.name }
+    }
+}
+
 private extension ModelAttachment {
     var kindLabel: String {
-        switch mime {
-        case "image/jpeg": "JPEG 图片"
+        if imageData != nil { return "JPEG 图片" }
+        if extractedText == nil, originalData != nil { return "原始文件 · 模型不可读" }
+        return switch mime {
         case "application/pdf": "PDF · 本地提取文字"
         case "text/plain": "文本 · 本地预览"
         case "text/csv": "CSV · 本地预览"
         case "text/markdown": "Markdown · 本地预览"
         case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX · 本地提取文字"
         case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX · 本地提取单元格"
-        case "audio/mpeg", "audio/mp4", "video/mp4", "video/quicktime": "媒体文件 · 原始内容"
         default: "附件"
         }
     }

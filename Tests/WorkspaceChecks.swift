@@ -101,6 +101,16 @@ import Foundation
         precondition(ambiguous != nil && ambiguous?.recipientID == nil)
         precondition(RelayParser.parse("问问code professorX下一步什么打算", sender: source, recipients: [target]) == nil)
         precondition(RelayParser.parse("Code Professor 是什么？", sender: source, recipients: [target]) == nil)
+        var noGroupSource = source
+        noGroupSource.groupID = nil
+        var hiddenPeer = ungrouped
+        hiddenPeer.id = UUID()
+        hiddenPeer.hidden = true
+        precondition(RelayParser.eligible(sender: noGroupSource, recipients: [noGroupSource, target, ungrouped, hiddenPeer]).map(\.id) == [ungrouped.id])
+        precondition(RelayParser.eligible(sender: ungrouped, recipients: [source]).isEmpty)
+        let entry = RelayEntry(fromID: source.id, toID: target.id, text: "消息", asksReply: true, status: "已回信")
+        precondition(entry.isBetween(source.id, target.id) && entry.isBetween(target.id, source.id))
+        precondition(!entry.isBetween(source.id, UUID()))
         print("orbit workspace, progress, reactions, limits and relay routing passed")
     }
 }

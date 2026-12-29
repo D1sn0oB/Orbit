@@ -99,10 +99,9 @@ enum RelayParser {
         isColon(character) || character == "," || character == "，"
     }
 
-    // `nil` is the workspace's ungrouped state, not a shared group.
     static func eligible(sender: Bot, recipients: [Bot]) -> [Bot] {
-        guard let groupID = sender.groupID else { return [] }
-        return recipients.filter { $0.id != sender.id && !$0.hidden && $0.groupID == groupID }
+        guard !sender.hidden else { return [] }
+        return recipients.filter { $0.id != sender.id && !$0.hidden && $0.groupID == sender.groupID }
     }
 
     static func clean(_ text: some StringProtocol) -> String {

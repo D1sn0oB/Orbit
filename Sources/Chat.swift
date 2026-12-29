@@ -5,6 +5,8 @@ struct Chat: View {
     let isSelected: Bool
     let columnWidth: CGFloat
     let peers: [Bot]
+    let relayEvents: [RelayEntry]
+    let relayBots: [Bot]
     @Binding var panel: Panel?
     let openThread: (Bot) -> Void
     let goToBot: (Bot) -> Void
@@ -15,6 +17,8 @@ struct Chat: View {
     let configure: () -> Void
     let offerPeerTool: (OrbitModelToolCall, [ModelAttachment]) -> Bool
     let openRelayRecord: (UUID) -> Void
+    let cancelPeerRun: () -> Void
+    let peerNotice: String?
     let shouldWelcome: Bool
     let consumeWelcome: () -> Void
     let begin: (String?, OrbitReactionEvent?, String?, [ModelAttachment]) throws -> ModelRun
@@ -137,53 +141,139 @@ struct Chat: View {
         } catch { feedback = error.localizedDescription }
     }
     var sample: Bool { bot.modelConfiguration == nil && bot.showsDemoConversation && !peers.isEmpty }
+    private struct TimelineRow: Identifiable {
+        enum ID: Hashable { case message(Int), relay(UUID) }
+        enum Content { case message(index: Int), relay(RelayEntry) }
+
+        let content: Content
+        let date: Date?
+        let sortDate: Date
+        var separator: Date? = nil
+        var id: ID {
+            switch content {
+            case .message(let index): return .message(index)
+            case .relay(let entry): return .relay(entry.id)
+            }
+        }
+    }
+
+    private var chatRelayEvents: [RelayEntry] {
+        relayEvents.filter { $0.fromID == bot.id || $0.toID == bot.id }
+    }
+
+    private func timeline(events: [RelayEntry]) -> [TimelineRow] {
+        var rows = events.map { TimelineRow(content: .relay($0), date: $0.createdAt, sortDate: $0.createdAt) }
+        var previousMessageDate = Date.distantPast
+        for (index, message) in bot.modelHistory.enumerated() {
+            // Legacy messages without a stamp keep their order relative to the last dated message.
+            if let sentAt = message.sentAt { previousMessageDate = sentAt }
+            rows.append(TimelineRow(content: .message(index: index), date: message.sentAt, sortDate: previousMessageDate))
+        }
+        // Stable sort keeps message order on ties and puts the activity before a same-time report.
+        rows.sort { $0.sortDate < $1.sortDate }
+        var previous: Date?
+        for index in rows.indices {
+            guard let date = rows[index].date else { continue }
+            if ChatClock.needsSeparator(date, after: previous) { rows[index].separator = date }
+            previous = date
+        }
+        return rows
+    }
+
     @ViewBuilder private var liveMessages: some View {
-        ForEach(bot.modelHistory.indices, id: \.self) { index in
-            let message = bot.modelHistory[index]
-            if let date = message.sentAt,
-               ChatClock.needsSeparator(date, after: index > 0 ? bot.modelHistory[index - 1].sentAt : nil) {
+        let events = chatRelayEvents
+        let eventIDs = Set(events.map(\.id))
+        ForEach(timeline(events: events)) { row in
+            if let date = row.separator {
                 Text(ChatClock.label(date))
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
             }
-            MessageReactionRow(message: message, botName: bot.name, reply: {
-                quote = message.content.isEmpty && !(message.attachments ?? []).isEmpty
-                    ? "附件" : String(message.content.prefix(1800))
-                typing = true
-            }) { emoji in
-                let next = message.userReaction == emoji ? nil : emoji
-                react(index, next)
-                if let next, message.role == "assistant", bot.modelConfiguration != nil {
-                    if request == nil && !bot.isRunning {
-                        start(nil, reaction: OrbitReactionEvent(index: index, emoji: next, original: String(message.content.prefix(1800))))
-                    } else { feedback = "表情已贴上；Bot 正忙，本次不另发请求。" }
+            switch row.content {
+            case .message(let index):
+                let message = bot.modelHistory[index]
+                messageRow(message, at: index)
+                // Keep older linked reports reachable if their activity isn't in this timeline.
+                if let id = message.relayID, !eventIDs.contains(id) {
+                    Button("查看 Bot 交流记录", systemImage: "bubble.left.and.bubble.right") { showRelayRecord(id) }
+                        .buttonStyle(.glass)
                 }
-            } label: {
-                VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 4) {
-                    if let quoted = message.quotedText {
-                        Label(quoted, systemImage: "arrowshape.turn.up.left")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    if let attachments = message.attachments {
-                        ForEach(attachments) { attachment in
-                            ChatAttachmentTile(attachment: attachment, open: { showAttachment(attachment) })
-                        }
-                    }
-                    if !message.content.isEmpty || (message.attachments ?? []).isEmpty {
-                        bubble(message.content, mine: message.role == "user", selectable: false)
-                    }
-                }
-            }.frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
-            if let id = message.relayID {
-                Button("查看 Bot 交流记录", systemImage: "bubble.left.and.bubble.right") { openRelayRecord(id) }
-                    .buttonStyle(.glass)
+            case .relay(let entry):
+                relayActivity(entry)
             }
         }
         if !incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             bubble(incoming)
         }
         if !feedback.isEmpty { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
+        if let peerNotice { Text(peerNotice).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    private func messageRow(_ message: ModelMessage, at index: Int) -> some View {
+        MessageReactionRow(message: message, botName: bot.name, reply: {
+            quote = message.content.isEmpty && !(message.attachments ?? []).isEmpty
+                ? "附件" : String(message.content.prefix(1800))
+            typing = true
+        }) { emoji in
+            let next = message.userReaction == emoji ? nil : emoji
+            react(index, next)
+            if let next, message.role == "assistant", bot.modelConfiguration != nil {
+                if request == nil && !bot.isRunning {
+                    start(nil, reaction: OrbitReactionEvent(index: index, emoji: next, original: String(message.content.prefix(1800))))
+                } else { feedback = "表情已贴上；Bot 正忙，本次不另发请求。" }
+            }
+        } label: {
+            VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 4) {
+                if let quoted = message.quotedText {
+                    Label(quoted, systemImage: "arrowshape.turn.up.left")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let attachments = message.attachments {
+                    ForEach(attachments) { attachment in
+                        ChatAttachmentTile(attachment: attachment, open: { showAttachment(attachment) })
+                    }
+                }
+                if !message.content.isEmpty || (message.attachments ?? []).isEmpty {
+                    bubble(message.content, mine: message.role == "user", selectable: false)
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+    }
+
+    private func showRelayRecord(_ id: UUID) {
+        typing = false
+        openRelayRecord(id)
+    }
+
+    private func relayActivity(_ entry: RelayEntry) -> some View {
+        let outbound = entry.fromID == bot.id
+        let peerID = outbound ? entry.toID : entry.fromID
+        let peer = relayBots.first { $0.id == peerID }
+        let peerName = peer?.name ?? "已移除的 Bot"
+        let direction = outbound ? "发消息给" : "收到来自"
+        return Button { showRelayRecord(entry.id) } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: direction)
+                Group {
+                    if let peer { Face(bot: peer, size: 19) }
+                    else { Image(systemName: "person.crop.circle").font(.system(size: 19)) }
+                }.accessibilityHidden(true)
+                Text(verbatim: peerName).fontWeight(.semibold)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.primary.opacity(0.045), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(direction) \(peerName)")
+        .accessibilityHint("打开双方的只读交流记录")
+        .frame(maxWidth: .infinity)
     }
     var participantNames: String {
         var seen = Set<String>()
@@ -227,7 +317,7 @@ struct Chat: View {
                 .padding(.horizontal, 18)
             }
             .scrollIndicators(.hidden)
-            Text("发送后，附件内容将交给此 Bot 的 API。PDF 仅发送可提取的文字，不做 OCR。")
+            Text("仅向模型发送支持的图片和提取的文字；Bot 可随本轮交流转交这些附件。原件保存在本机，历史附件不会自动共享。")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 22)
         }
         if importingAttachments {
@@ -287,7 +377,7 @@ struct Chat: View {
                             .shadow(color:.black.opacity(0.055),radius:18,x:0,y:7)
                             .transition(.asymmetric(insertion:.scale(scale:0.97,anchor:.top).combined(with:.opacity),removal:.scale(scale:0.98,anchor:.top).combined(with:.opacity)))
                         }
-                    } else if lines.isEmpty && bot.modelHistory.isEmpty {
+                    } else if lines.isEmpty && bot.modelHistory.isEmpty && chatRelayEvents.isEmpty {
                         ContentUnavailableView {
                             Face(bot:bot,size:54)
                             Text("和 \(bot.name) 开始聊天")
@@ -312,6 +402,9 @@ struct Chat: View {
             .clipped()
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: bot.modelHistory.count) { _, _ in if isSelected { scrollPosition.scrollTo(edge: .bottom) } }
+            .onChange(of: chatRelayEvents.count) { old, count in
+                if isSelected && count > old { scrollPosition.scrollTo(edge: .bottom) }
+            }
             .onChange(of: bot.isRunning) { _, running in
                 if isSelected && running { scrollPosition.scrollTo(edge: .bottom) }
             }
@@ -344,8 +437,10 @@ struct Chat: View {
                     .background(Color(uiColor: .systemBackground).opacity(0.92), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
                 Button {
-                    if bot.isRunning { request?.cancel() }
-                    else { send(draft, attachments: draftAttachments) }
+                    if bot.isRunning {
+                        if let request { request.cancel() }
+                        else { cancelPeerRun() }
+                    } else { send(draft, attachments: draftAttachments) }
                 } label: {
                     Image(systemName: bot.isRunning ? "stop.fill" : "arrow.up")
                         .font(.headline.weight(.semibold))

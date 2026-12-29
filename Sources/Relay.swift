@@ -49,7 +49,7 @@ struct RelaySheet: View {
                         Text("「\(name)」和「\(sender.name)」不在同一组。请在「分组管理」把两位 Bot 加到同一个组，再重发这条委托。没有发送任何内容。")
                             .foregroundStyle(.secondary)
                     } else if candidates.isEmpty {
-                        Text("当前没有可转达的同组 Bot。请先在「分组管理」把两位 Bot 加入同一组。")
+                        Text("没有可联系的 Bot。组内只能联系本组，未分组只能联系其他未分组 Bot。")
                             .foregroundStyle(.secondary)
                     } else {
                         Picker("接收者", selection: $recipientID) {
@@ -101,7 +101,7 @@ struct RelaySheet: View {
                   footer: { Text("只共享这里列出的附件。询问时，选中的接收方 API 会收到可读的图片或提取文字；其它原件仅保存在本机，可从交流记录取用。") }
             }
             .disabled(isSending)
-            .navigationTitle(authoredByBot ? "确认 Bot 的交流请求" : "转达给同组 Bot")
+            .navigationTitle(authoredByBot ? "确认 Bot 的交流请求" : "手动发消息给 Bot")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

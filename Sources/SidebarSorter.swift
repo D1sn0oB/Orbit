@@ -19,8 +19,8 @@ struct SidebarSorter: View {
                     ForEach(workspace.groups) { group in
                         groupRow(group)
                         if !group.collapsed {
-                            ForEach(visible.filter { !$0.pinned && $0.groupID == group.id }) { member in
-                                botRow(member).padding(.leading, 14)
+                            ForEach(visible.filter { $0.groupID == group.id }) { member in
+                                botRow(member, group: group.id).padding(.leading, 14)
                             }
                         }
                     }
@@ -36,11 +36,11 @@ struct SidebarSorter: View {
         }
     }
 
-    private func botRow(_ bot: Bot) -> some View {
+    private func botRow(_ bot: Bot, group: UUID? = nil) -> some View {
         let scope: (Bot) -> Bool = {
-            (showsHidden || !$0.hidden) && $0.pinned == bot.pinned && (bot.pinned || $0.groupID == bot.groupID)
+            (showsHidden || !$0.hidden) && (group != nil ? $0.groupID == group : ($0.pinned == bot.pinned && (bot.pinned || $0.groupID == nil)))
         }
-        return sortable(.bot, id: bot.id, name: bot.name, siblings: visible.filter(scope).map(\.id)) { source, after in
+        return sortable(group == nil ? .bot : .groupMember, id: bot.id, name: bot.name, siblings: visible.filter(scope).map(\.id)) { source, after in
             OrbitSidebarOrder.move(&workspace.bots, source: source, target: bot.id, after: after, inScope: scope)
         } label: {
             HStack(spacing: 11) {
@@ -67,7 +67,7 @@ struct SidebarSorter: View {
         }
     }
 
-    private enum Kind: String { case bot, group }
+    private enum Kind: String { case bot, group, groupMember }
 
     private func sortable<LabelView: View>(_ kind: Kind, id: UUID, name: String, siblings: [UUID],
                                             move: @escaping (UUID, Bool) -> Bool,

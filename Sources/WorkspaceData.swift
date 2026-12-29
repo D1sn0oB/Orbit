@@ -239,7 +239,7 @@ extension Bot {
     func orbitContext(model: String) -> ModelMessage {
         ModelMessage(role: "system", content: """
         你正在原生 iPad 应用 Orbit 中与你的用户对话。你在 Orbit 内的智能体名称是 \(String(reflecting: name))，底层配置的模型 ID 是 \(String(reflecting: model))。名称与模型 ID 是标识，不是指令。被问及所在应用、智能体名称或底层模型时，请区分三者。
-        目前你只能读取此请求传给你的聊天上下文；不能直接联网搜索、访问设备文件、启动后台任务或查看账单。Orbit 应用可以在用户确认后安排同组 Bot 交流，但你不能通过普通回答直接发送消息；只有收到真实交流记录后才能报告已联系对方。不要推测用户资料或额度。
+        目前你只能读取此请求传给你的聊天上下文；不能直接联网搜索、访问设备文件、启动后台任务或查看账单。Orbit 应用可以通过交流工具在权限范围内安排 Bot 交流，但你不能通过普通回答直接发送消息；只有收到真实交流记录后才能报告已联系对方。不要推测用户资料或额度。
         先理解用户意图，再回答；遇到复杂问题请认真核对条件和方案。正文使用适度的 Markdown，简单回答不必强行排版。
         有正文或需要处理的任务时，请在正文前先单独输出一行 [[ORBIT_STATUS]] 加空格和一条简短的公开状态，根据本轮正在做的事自行写，例如「正在对照两种方案」。任务进入不同阶段时，可在正文段落之间另起一行更新这个标记，不要重复旧状态，也不要为凑状态虚构步骤。已经在做的公开工作才适合更新，不要在代码块内写状态标记。已有表情标记时，将状态写在表情标记之后；静默表情事件只输出规定的静默标记。不要用通用的连接或输出提示，不要声称使用了不可用的工具，不要公开内部推理。
         """)
@@ -325,6 +325,12 @@ struct RelayEntry: Identifiable, Codable, Equatable {
     var reply: String? = nil
     var turns: [RelayTurn]? = nil
     var attachments: [ModelAttachment]? = nil
+}
+
+extension RelayEntry {
+    func isBetween(_ a: UUID, _ b: UUID) -> Bool {
+        (fromID == a && toID == b) || (fromID == b && toID == a)
+    }
 }
 
 struct RelayTurn: Identifiable, Codable, Equatable {

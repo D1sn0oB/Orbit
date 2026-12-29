@@ -16,6 +16,9 @@ enum ChatAttachmentImport {
     private static let jpegLimit = 1_000_000
     private static let textLimit = 12_000
     private static let pdfPageLimit = 100
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif"]
+    private static let imageTypes: Set<UTType> = [.jpeg, .png, .heic, .heif]
+    private static let textExtensions: Set<String> = ["txt", "csv", "tsv", "md", "markdown", "json", "xml", "html", "htm", "swift", "m", "mm", "h", "hpp", "c", "cc", "cpp", "py", "js", "ts", "tsx", "jsx", "java", "kt", "rs", "go", "rb", "sh", "yaml", "yml", "toml", "ini", "log", "rtf"]
 
     struct Payload: Sendable {
         let name: String
@@ -41,19 +44,20 @@ enum ChatAttachmentImport {
     }
 
     enum Issue: LocalizedError {
-        case unsupported, tooLarge, image, pdf, noText, textEncoding, tooMuchText, tooManyPages, unreadable
+        case tooLarge, textFileTooLarge, imageOutputTooLarge, image, pdf, noText, tooMuchText, tooManyPages, unreadable, notRegularFile
 
         var errorDescription: String? {
             switch self {
-            case .unsupported: return "无法识别此附件类型。支持图片、PDF、文本、CSV/Markdown、DOCX/XLSX，并保留其他文件的原始内容。"
             case .tooLarge: return "附件超过 12 MiB 上限。"
-            case .image: return "无法导入此图片。请使用可正常打开的静态照片或 JPG、PNG 文件。"
+            case .textFileTooLarge: return "文本文件超过 1 MiB 上限，请拆分后再导入。"
+            case .imageOutputTooLarge: return "压缩后的图片仍然过大，请缩小图片后重试。"
+            case .image: return "无法导入此图片。请使用可正常打开的静态 JPG、PNG 或 HEIC 图片。"
             case .pdf: return "无法读取此 PDF，文件可能已加密或损坏。"
             case .noText: return "找不到可提取的文字。扫描版 PDF 不做 OCR。"
-            case .textEncoding: return "无法读取 TXT，请使用 UTF-8 或带 BOM 的 UTF-16 编码。"
             case .tooMuchText: return "附件文字超过 12,000 字符，请拆分后再导入。"
             case .tooManyPages: return "PDF 超过 100 页，请拆分后再导入。"
-            case .unreadable: return "无法读取所选附件。"
+            case .unreadable: return "无法读取所选附件。请确认文件已下载到本机并可打开。"
+            case .notRegularFile: return "请选择文件，不支持文件夹或文件包。"
             }
         }
     }
@@ -70,47 +74,75 @@ enum ChatAttachmentImport {
     private static func loadFile(_ url: URL) throws -> Payload {
         try Task.checkCancellation()
         let ext = url.pathExtension.lowercased()
-        let knownText = ["txt", "csv", "tsv", "md", "markdown", "json", "xml", "html", "htm", "swift", "m", "mm", "h", "hpp", "c", "cc", "cpp", "py", "js", "ts", "tsx", "jsx", "java", "kt", "rs", "go", "rb", "sh", "yaml", "yml", "toml", "ini", "log", "rtf"]
-        guard !ext.isEmpty else { throw Issue.unsupported }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var error: NSError?
-        var result: Result<Data, Error>?
+        var result: Result<(data: Data, type: UTType?), Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-            result = Result { try read(file, limit: knownText.contains(ext) ? txtLimit : inputLimit) }
+            result = Result {
+                let type = try? file.resourceValues(forKeys: [.contentTypeKey]).contentType
+                let textLimitApplies = textExtensions.contains(ext) ||
+                    (ext.isEmpty && type?.conforms(to: .text) == true)
+                let data = try read(file, limit: textLimitApplies ? txtLimit : inputLimit,
+                                    sizeIssue: textLimitApplies ? .textFileTooLarge : .tooLarge)
+                return (data, type)
+            }
         }
-        guard let result else { throw Issue.unreadable }
-        let data = try result.get()
+        guard error == nil, let result else { throw Issue.unreadable }
+        let (data, reportedType) = try result.get()
         try Task.checkCancellation()
-        switch ext {
-        case "jpg", "jpeg", "png", "heic", "heif":
-            let name = safeName(url.lastPathComponent, fallback: "image.\(ext == "png" ? "png" : "jpg")")
+        let name = filename(url.lastPathComponent)
+        let extensionType = ext.isEmpty ? nil : UTType(filenameExtension: ext)
+        let type = extensionType.flatMap { $0.isDynamic ? nil : $0 } ?? reportedType
+        let maybeJPEGOrPNG = (extensionType == nil || extensionType?.isDynamic == true) &&
+            (data.starts(with: [0xFF, 0xD8, 0xFF]) || data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        if imageExtensions.contains(ext) || type.map(imageTypes.contains) == true || maybeJPEGOrPNG {
             return try normalizedImage(data, name: name, allowingHEIF: true)
-        case "pdf":
-            let extracted = try? extractPDF(data)
-            return Payload(name: safeName(url.lastPathComponent, fallback: "document.pdf"), mime: "application/pdf", text: extracted, originalData: data)
-        default:
-            let name = safeName(url.lastPathComponent, fallback: "attachment.\(ext)")
-            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-            let extracted = OrbitDocumentExtract.text(data: data, ext: ext)
-            return Payload(name: name, mime: mime, text: extracted, originalData: data)
         }
+        if ext == "pdf" || type == .pdf {
+            let extracted = try? extractPDF(data)
+            try Task.checkCancellation()
+            return Payload(name: name, mime: "application/pdf", text: extracted, originalData: data)
+        }
+        let mime = type?.preferredMIMEType ?? "application/octet-stream"
+        let extracted: String?
+        if ext == "txt" || (ext.isEmpty && type == .plainText) {
+            extracted = extractPlainText(data)
+        } else {
+            extracted = OrbitDocumentExtract.text(data: data, ext: ext)
+        }
+        try Task.checkCancellation()
+        return Payload(name: name, mime: mime, text: extracted, originalData: data)
     }
 
-    private static func safeName(_ raw: String, fallback: String) -> String {
+    // Revalidate persisted names before using them as a path component for export as well.
+    static func filename(_ raw: String) -> String {
+        let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\\\:"))
         let cleaned = raw.precomposedStringWithCanonicalMapping
-            .replacingOccurrences(of: "\0", with: "")
-            .components(separatedBy: CharacterSet(charactersIn: "/\\\\:\r\n"))
+            .components(separatedBy: unsafe)
             .joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = cleaned.isEmpty || cleaned == "." || cleaned == ".." ? fallback : cleaned
-        return String(value.prefix(180))
+        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "附件" }
+        let maxBytes = 240  // Below the filesystem's component limit, including multibyte names.
+        guard cleaned.utf8.count > maxBytes else { return cleaned }
+        let ext = (cleaned as NSString).pathExtension
+        let suffix = !ext.isEmpty && ext.utf8.count <= 32 ? ".\(ext)" : ""
+        let stem = suffix.isEmpty ? cleaned : (cleaned as NSString).deletingPathExtension
+        var prefix = ""
+        var remaining = maxBytes - suffix.utf8.count
+        for character in stem {
+            let bytes = String(character).utf8.count
+            guard bytes <= remaining else { break }
+            prefix.append(character)
+            remaining -= bytes
+        }
+        return (prefix.isEmpty || prefix == "." || prefix == ".." ? "附件" : prefix) + suffix
     }
 
-    private static func read(_ url: URL, limit: Int) throws -> Data {
+    private static func read(_ url: URL, limit: Int, sizeIssue: Issue = .tooLarge) throws -> Data {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard info.isRegularFile == true else { throw Issue.unreadable }
-        if let size = info.fileSize, size > limit { throw Issue.tooLarge }
+        guard info.isRegularFile == true else { throw Issue.notRegularFile }
+        if let size = info.fileSize, size > limit { throw sizeIssue }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var data = Data()
@@ -120,7 +152,15 @@ enum ChatAttachmentImport {
                   !chunk.isEmpty else { return data }
             data.append(chunk)
         }
-        throw Issue.tooLarge
+        throw sizeIssue
+    }
+
+    private static func extractPlainText(_ data: Data) -> String? {
+        let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        guard let text = String(data: data, encoding: hasUTF16BOM ? .utf16 : .utf8),
+              !text.unicodeScalars.contains(where: { $0.value < 32 && ![9, 10, 12, 13].contains($0.value) }) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.unicodeScalars.prefix(textLimit))
     }
 
     private static func exceedsTextLimit(_ text: String, remaining: Int) -> Bool {
@@ -183,6 +223,6 @@ enum ChatAttachmentImport {
             guard CGImageDestinationFinalize(destination) else { throw Issue.image }
             if output.length <= jpegLimit { return Payload(name: name, mime: "image/jpeg", image: output as Data) }
         }
-        throw Issue.tooLarge
+        throw Issue.imageOutputTooLarge
     }
 }
