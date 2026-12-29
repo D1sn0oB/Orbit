@@ -44,8 +44,8 @@ struct Chat: View {
     func bubble(_ text: String, mine: Bool = false, selectable: Bool = true) -> some View {
         let content = Group {
             if mine { Text(verbatim: text) }
-            else if selectable { OrbitMarkdown(text: text).textSelection(.enabled) }
-            else { OrbitMarkdown(text: text) }
+            else if selectable { OrbitMarkdown(text: OrbitPublicReply.cleanStoredAssistant(text)).textSelection(.enabled) }
+            else { OrbitMarkdown(text: OrbitPublicReply.cleanStoredAssistant(text)) }
         }.lineSpacing(4).padding(.horizontal,16).padding(.vertical,12)
             .foregroundStyle(mine ? Color.white : Color.primary)
             .background(mine ? bot.themeColor : Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20,style:.continuous))
@@ -74,8 +74,7 @@ struct Chat: View {
             request = Task { @MainActor in
                 var usage: Int? = nil
                 var requestID: String?
-                var reply = OrbitPublicReply()
-                var reactionHeader = OrbitReactionHeader(allowsSilence: reaction != nil)
+                var reply = OrbitPublicReply(acceptsReaction: run.reactionIndex != nil, allowsSilence: reaction != nil)
                 var completed = false
                 var finishReason: String?
                 do {
@@ -95,7 +94,7 @@ struct Chat: View {
                     try Task.checkCancellation()
                     guard try charge(run.job, 0) else { throw ModelIssue("此 Bot 已达到本机每日请求上限。") }
                     usage = try await ModelClient.stream(config: run.config, key: run.key, messages: run.messages, includeUsage: false, onRequestID: { requestID = $0 }, onFinishReason: { finishReason = $0 }) { delta in
-                        let part = reply.push(run.reactionIndex == nil ? delta : reactionHeader.push(delta))
+                        let part = reply.push(delta)
                         if let status = part.statuses.last { progress(run.job, status) }
                         if !part.text.isEmpty {
                             incoming += part.text
@@ -106,12 +105,8 @@ struct Chat: View {
                 } catch {
                     feedback = Task.isCancelled ? "已停止生成。" : error.localizedDescription
                 }
-                if run.reactionIndex != nil {
-                    let tail = reply.push(reactionHeader.drain())
-                    incoming += tail.text
-                }
                 incoming += reply.drain()
-                let emoji = completed ? reactionHeader.emoji : nil
+                let emoji = completed ? reply.emoji : nil
                 if completed && reaction == nil {
                     if finishReason == "length" {
                         feedback = run.config.outputLimit == nil

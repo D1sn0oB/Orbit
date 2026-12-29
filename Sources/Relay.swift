@@ -1,108 +1,3 @@
-import Foundation
-
-struct RelayPreset: Equatable {
-    let recipientID: UUID?
-    let text: String
-    let asksReply: Bool
-}
-
-enum RelayParser {
-    /// Only a leading delegation request can open a draft; a mention in an
-    /// ordinary message is not a command. An unresolved address stays unselected.
-    static func parse(_ command: String, sender: Bot, recipients: [Bot]) -> RelayPreset? {
-        var input = clean(command)
-        let leadIns = ["你能不能", "你可不可以", "你能否", "你可以", "能不能", "可不可以", "能否", "可以", "麻烦你", "麻烦", "请你", "请"]
-        if let leadIn = leadIns.first(where: { input.hasPrefix($0) }) {
-            input = clean(input.dropFirst(leadIn.count))
-        }
-        let verbs: [(prefix: String, asksReply: Bool)] = [
-            ("帮我问问", true), ("帮我问一下", true), ("帮我问", true),
-            ("问问", true), ("问一下", true), ("问", true),
-            ("帮我告诉", false), ("告诉", false), ("帮我通知", false), ("通知", false),
-            ("帮我让", true), ("让", true)
-        ]
-        guard let verb = verbs.first(where: { input.hasPrefix($0.prefix) }) else { return nil }
-        let tail = clean(input.dropFirst(verb.prefix.count))
-        let candidates = eligible(sender: sender, recipients: recipients)
-        let isAsk = verb.prefix.hasSuffix("问") || verb.prefix.hasSuffix("问一下")
-        let allowsJoinedAction = verb.prefix.hasSuffix("让")
-
-        func draft(addressIn tail: String) -> RelayPreset? {
-            let explicit = isMention(tail.first)
-            let address = explicit ? clean(tail.dropFirst()) : tail
-            guard !address.isEmpty else { return nil }
-
-            // Compare all whole address prefixes, then keep only the longest.
-            // A word boundary prevents matching Code in Codename, for example.
-            let matches: [(bot: Bot, end: String.Index)] = candidates.compactMap { bot in
-                let name = clean(bot.name)
-                guard !name.isEmpty,
-                      let range = address.range(of: name, options: [.anchored, .caseInsensitive]) else { return nil }
-                let suffix = address[range.upperBound...]
-                if let next = suffix.first, !next.isWhitespace, !isSeparator(next),
-                   !(allowsJoinedAction && ["看一下", "看一看", "看看", "检查一下", "分析一下", "帮我"].contains(where: { suffix.hasPrefix($0) })) {
-                    return nil
-                }
-                return (bot, range.upperBound)
-            }
-            if let end = matches.map(\.end).max() {
-                let longest = matches.filter { $0.end == end }
-                let rest = clean(address[end...])
-                // Retain the original colon form of bare 问, but do not
-                // reinterpret ordinary questions such as “问 Code 是什么”.
-                guard explicit || verb.prefix != "问" || isColon(rest.first) else { return nil }
-                let separated = rest.first.map(isSeparator) ?? false
-                let text = separated ? clean(rest.dropFirst()) : rest
-                guard explicit || !text.isEmpty else { return nil }
-                let recipientID = longest.count == 1 && (separated || !isMention(text.first))
-                    ? longest.first?.bot.id : nil
-                return RelayPreset(recipientID: recipientID, text: text, asksReply: verb.asksReply)
-            }
-
-            // Unknown bare words could belong to a normal chat question.
-            // An explicit @, however, is enough to offer an editable draft.
-            guard explicit else { return nil }
-            let end = address.firstIndex { $0.isWhitespace || isSeparator($0) } ?? address.endIndex
-            guard end != address.startIndex else { return nil }
-            let rest = clean(address[end...])
-            let text = rest.first.map(isSeparator) == true ? clean(rest.dropFirst()) : rest
-            return RelayPreset(recipientID: nil, text: text, asksReply: verb.asksReply)
-        }
-
-        if let preset = draft(addressIn: tail) { return preset }
-        // In “问问他 Code Professor …”, 他 is filler, not an address.
-        if isAsk, let first = tail.first, "他她它".contains(first) {
-            let suffix = tail.dropFirst()
-            if suffix.first?.isWhitespace == true || isMention(suffix.first) {
-                return draft(addressIn: clean(suffix))
-            }
-        }
-        return nil
-    }
-
-    private static func isMention(_ character: Character?) -> Bool {
-        character == "@" || character == "＠"
-    }
-
-    private static func isColon(_ character: Character?) -> Bool {
-        character == ":" || character == "："
-    }
-
-    private static func isSeparator(_ character: Character) -> Bool {
-        isColon(character) || character == "," || character == "，"
-    }
-
-    // `nil` is the workspace's ungrouped state, not a shared group.
-    fileprivate static func eligible(sender: Bot, recipients: [Bot]) -> [Bot] {
-        guard let groupID = sender.groupID else { return [] }
-        return recipients.filter { $0.id != sender.id && !$0.hidden && $0.groupID == groupID }
-    }
-
-    fileprivate static func clean(_ text: some StringProtocol) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
 import SwiftUI
 
 struct RelaySheet: View {
@@ -140,7 +35,7 @@ struct RelaySheet: View {
     }
 
     private var candidates: [Bot] { RelayParser.eligible(sender: sender, recipients: recipients) }
-    private var selectedID: UUID? { candidates.first { $0.id == recipientID }?.id }
+    private var selectedID: UUID? { preset?.unavailableName == nil ? candidates.first { $0.id == recipientID }?.id : nil }
     private var cleanText: String { RelayParser.clean(text) }
 
     var body: some View {
@@ -148,8 +43,12 @@ struct RelaySheet: View {
             Form {
                 Section("转达对象") {
                     LabeledContent("发送者", value: sender.name)
-                    if candidates.isEmpty {
-                        Text("当前没有可转达的同组 Bot。").foregroundStyle(.secondary)
+                    if let name = preset?.unavailableName {
+                        Text("「\(name)」和「\(sender.name)」不在同一组。请在「分组管理」把两位 Bot 加到同一个组，再重发这条委托。没有发送任何内容。")
+                            .foregroundStyle(.secondary)
+                    } else if candidates.isEmpty {
+                        Text("当前没有可转达的同组 Bot。请先在「分组管理」把两位 Bot 加入同一组。")
+                            .foregroundStyle(.secondary)
                     } else {
                         Picker("接收者", selection: $recipientID) {
                             Text("请选择").tag(nil as UUID?)

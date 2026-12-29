@@ -480,7 +480,7 @@ struct Home: View {
              recordProgressUsage: { recordModelUsage(bot.id, job: $0, tokens: $1) },
              configure: { modelTarget = bot },
              offerRelay: { text, attachments in
-                 guard let preset = RelayParser.parse(text, sender: bot, recipients: relayRecipients(bot)) else { return false }
+                 guard let preset = RelayParser.parse(text, sender: bot, recipients: bots) else { return false }
                  relayDraft = OrbitRelayDraft(sender: bot, preset: preset, attachments: attachments)
                  return true
              },

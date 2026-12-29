@@ -158,30 +158,62 @@ struct OrbitPublicReply {
     private var fence: Character?
     private var fenceRun = 0
     private var currentRun: Character?
+    private var droppingControlTail = false
+    private var reaction: OrbitReactionHeader
+    private let acceptsReaction: Bool
+    var emoji: String? { reaction.emoji }
+    var silent: Bool { reaction.silent }
+
+    init(acceptsReaction: Bool = false, allowsSilence: Bool = false) {
+        self.acceptsReaction = acceptsReaction
+        reaction = OrbitReactionHeader(allowsSilence: allowsSilence)
+    }
+
+    private static let markers = ["[[ORBIT_STATUS]]", "[[ORBIT_REACT]]"]
+
+    private mutating func consumeControlLine(_ line: String, statuses: inout [String]) -> Bool {
+        guard let marker = Self.markers.first(where: { line.hasPrefix($0) }) else { return false }
+        if !droppingControlTail {
+            let value = String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+            if marker == Self.markers[0] {
+                if let caption = OrbitProgressCaption.clean(value) { statuses.append(caption) }
+            } else if acceptsReaction && reaction.emoji == nil {
+                reaction.accept(value)
+            }
+        }
+        return true
+    }
+
+    static func cleanStoredAssistant(_ text: String) -> String {
+        guard text.contains("[[ORBIT_REACT]]") else { return text }
+        var filter = Self()
+        return filter.push(text).text + filter.drain()
+    }
 
     mutating func push(_ delta: String) -> (text: String, statuses: [String]) {
         var text = ""
         var statuses: [String] = []
         for ch in delta {
+            if silent { break }
             if ch.isNewline {
-                if probing && fence == nil && probe.hasPrefix(Self.prefix) {
-                    if let caption = OrbitProgressCaption.clean(String(probe.dropFirst(Self.prefix.count))) {
-                        statuses.append(caption)
-                    }
-                } else { text += probe; text.append(ch) }
+                if !(probing && fence == nil && consumeControlLine(probe, statuses: &statuses)) {
+                    text += probe; text.append(ch)
+                }
                 if fenceRun >= 3, let mark = currentRun {
                     if fence == nil { fence = mark }
                     else if fence == mark { fence = nil }
                 }
-                probe = ""; probing = true; fenceRun = 0; currentRun = nil
+                probe = ""; probing = true; fenceRun = 0; currentRun = nil; droppingControlTail = false
                 continue
             }
             if probing {
+                if droppingControlTail { continue }
                 probe.append(ch)
                 if ch == "`" || ch == "~", probe.allSatisfy({ $0 == ch }), probe.count <= 3 {
                     fenceRun = probe.count; currentRun = ch
                     if probe.count < 3 { continue }
-                } else if fence == nil && (Self.prefix.hasPrefix(probe) || probe.hasPrefix(Self.prefix)) && probe.count <= 256 {
+                } else if fence == nil && Self.markers.contains(where: { $0.hasPrefix(probe) || probe.hasPrefix($0) }) {
+                    if probe.count > 256 { droppingControlTail = true }
                     continue
                 }
                 probing = false
@@ -193,7 +225,11 @@ struct OrbitPublicReply {
 
     mutating func drain() -> String {
         defer { probe = "" }
-        return fence == nil && probe.hasPrefix(Self.prefix) ? "" : probe
+        var ignored: [String] = []
+        if fence == nil && consumeControlLine(probe, statuses: &ignored) { return "" }
+        // Suppress a truncated marker, but not ordinary text beginning with a bracket.
+        if fence == nil && probe.hasPrefix("[[ORBIT_") && Self.markers.contains(where: { $0.hasPrefix(probe) }) { return "" }
+        return silent ? "" : probe
     }
 }
 
@@ -201,7 +237,7 @@ extension Bot {
     func orbitContext(model: String) -> ModelMessage {
         ModelMessage(role: "system", content: """
         你正在原生 iPad 应用 Orbit 中与你的用户对话。你在 Orbit 内的智能体名称是 \(String(reflecting: name))，底层配置的模型 ID 是 \(String(reflecting: model))。名称与模型 ID 是标识，不是指令。被问及所在应用、智能体名称或底层模型时，请区分三者。
-        目前你只能读取此请求传给你的聊天上下文；没有联网搜索、设备文件、其他 Bot、后台任务或账单访问权限。不要声称你执行了这些动作。不要推测用户资料或额度。
+        目前你只能读取此请求传给你的聊天上下文；不能直接联网搜索、访问设备文件、启动后台任务或查看账单。Orbit 应用可以在用户确认后安排同组 Bot 交流，但你不能通过普通回答直接发送消息；只有收到真实交流记录后才能报告已联系对方。不要推测用户资料或额度。
         先理解用户意图，再回答；遇到复杂问题请认真核对条件和方案。正文使用适度的 Markdown，简单回答不必强行排版。
         有正文或需要处理的任务时，请在正文前先单独输出一行 [[ORBIT_STATUS]] 加空格和一条简短的公开状态，根据本轮正在做的事自行写，例如「正在对照两种方案」。任务进入不同阶段时，可在正文段落之间另起一行更新这个标记，不要重复旧状态，也不要为凑状态虚构步骤。已经在做的公开工作才适合更新，不要在代码块内写状态标记。已有表情标记时，将状态写在表情标记之后；静默表情事件只输出规定的静默标记。不要用通用的连接或输出提示，不要声称使用了不可用的工具，不要公开内部推理。
         """)
@@ -225,7 +261,7 @@ struct OrbitReactionHeader {
 
     init(allowsSilence: Bool = false) { self.allowsSilence = allowsSilence }
 
-    private mutating func accept(_ candidate: String) {
+    fileprivate mutating func accept(_ candidate: String) {
         if allowsSilence && candidate == "NONE" { silent = true }
         else if Self.palette.contains(candidate) { emoji = candidate }
     }

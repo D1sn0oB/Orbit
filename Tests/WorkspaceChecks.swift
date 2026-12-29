@@ -76,6 +76,31 @@ import Foundation
         precondition(unlimited.permitsCall(used: 1000, reserving: 1) && unlimited.outputLimit == nil)
         let persisted = try JSONDecoder().decode(ModelConfiguration.self, from: JSONEncoder().encode(unlimited))
         precondition(persisted == unlimited)
-        print("orbit workspace, progress, reactions and limits passed")
+        var filtered = OrbitPublicReply(acceptsReaction: true)
+        precondition(filtered.push("[[ORBIT_STATUS]] 正在对照\n[[ORBIT_").statuses == ["正在对照"])
+        precondition(filtered.push("REACT]] 🤔\n正文\n").text == "正文\n" && filtered.emoji == "🤔")
+        precondition(filtered.push("```text\n[[ORBIT_REACT]] 示例\n```\n").text.contains("[[ORBIT_REACT]] 示例"))
+        var endOnly = OrbitPublicReply(acceptsReaction: true, allowsSilence: true)
+        precondition(endOnly.push("[[ORBIT_REACT]] NONE").text.isEmpty)
+        precondition(endOnly.drain().isEmpty && endOnly.silent)
+        precondition(OrbitPublicReply.cleanStoredAssistant("[[ORBIT_REACT]] 🤔\n正文") == "正文")
+
+        let relayGroup = UUID()
+        let source = Bot(name: "Orbiter", mark: 0, tint: 0, groupID: relayGroup)
+        let target = Bot(name: "Code Professor", mark: 1, tint: 1, groupID: relayGroup)
+        let command = "问问code professor下一步什么打算"
+        let parsed = RelayParser.parse(command, sender: source, recipients: [target])
+        precondition(parsed?.recipientID == target.id && parsed?.text == "下一步什么打算")
+        precondition(RelayParser.parse("你能不能问问他code professor有什么办法", sender: source, recipients: [target])?.recipientID == target.id)
+        var ungrouped = target
+        ungrouped.groupID = nil
+        let blocked = RelayParser.parse(command, sender: source, recipients: [ungrouped])
+        precondition(blocked?.recipientID == nil && blocked?.unavailableName == "Code Professor")
+        let duplicate = Bot(name: target.name, mark: 2, tint: 2, groupID: relayGroup)
+        let ambiguous = RelayParser.parse(command, sender: source, recipients: [target, duplicate])
+        precondition(ambiguous != nil && ambiguous?.recipientID == nil)
+        precondition(RelayParser.parse("问问code professorX下一步什么打算", sender: source, recipients: [target]) == nil)
+        precondition(RelayParser.parse("Code Professor 是什么？", sender: source, recipients: [target]) == nil)
+        print("orbit workspace, progress, reactions, limits and relay routing passed")
     }
 }

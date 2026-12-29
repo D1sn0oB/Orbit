@@ -62,14 +62,14 @@ jobs:
           mkdir -p Payload
           xcrun lipo "$APP/Orbit" -verify_arch arm64
           ditto "$APP" Payload/Orbit.app
-          ditto -c -k --keepParent Payload Orbit-0.3.1-LiveContainer.ipa
-          unzip -tq Orbit-0.3.1-LiveContainer.ipa
-          file Orbit-0.3.1-LiveContainer.ipa
-          ls -lh Orbit-0.3.1-LiveContainer.ipa
+          ditto -c -k --keepParent Payload Orbit-0.3.2-LiveContainer.ipa
+          unzip -tq Orbit-0.3.2-LiveContainer.ipa
+          file Orbit-0.3.2-LiveContainer.ipa
+          ls -lh Orbit-0.3.2-LiveContainer.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-0.3.1-LiveContainer-IPA
-          path: Orbit-0.3.1-LiveContainer.ipa
+          name: Orbit-0.3.2-LiveContainer-IPA
+          path: Orbit-0.3.2-LiveContainer.ipa
           if-no-files-found: error
           retention-days: 30
       - name: Render native iPad snowflake screen
@@ -80,6 +80,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Orbit-0.3.1-native-screenshot
+          name: Orbit-0.3.2-native-screenshot
           path: snapshots/*.png
           if-no-files-found: ignore
