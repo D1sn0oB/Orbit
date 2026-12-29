@@ -119,6 +119,8 @@ struct Chat: View {
                             : "本次达到模型的输出上限。可调整 API 配置里的单次输出限制，或降低思考深度后再试。"
                     } else if finishReason == "content_filter" {
                         feedback = "服务商的内容过滤中止了这次回复。"
+                    } else if finishReason == "tool_calls" {
+                        feedback = "模型没有返回有效的交流请求，未发给任何 Bot。"
                     } else if incoming.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && emoji == nil {
                         feedback = "这次没有收到可显示的回复。可以重发消息，或换一个模型试试。"
                     }

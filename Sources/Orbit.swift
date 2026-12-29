@@ -460,6 +460,9 @@ struct Home: View {
             recordModelUsage(member.id, job: entry.id, tokens: tokens)
             if choosesReply {
                 if finishReason == "length" || finishReason == "content_filter" { throw ModelIssue("\(member.name) 的交流回复被服务商中止。") }
+                if finishReason == "tool_calls" && responseTool == nil {
+                    throw ModelIssue("\(member.name) 没有返回有效的回信工具调用。")
+                }
                 guard let responseTool else { return "" }
                 guard responseTool.name == "reply_to_bot",
                       let result = try? JSONDecoder().decode(OrbitPeerReplyArguments.self, from: Data(responseTool.arguments.utf8)),

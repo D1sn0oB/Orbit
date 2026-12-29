@@ -396,7 +396,6 @@ enum ModelClient {
         var framer = SSEFramer()
         var total: Int?
         var tool = OrbitModelToolAccumulator()
-        var toolCallEmitted = false
         let decoder = JSONDecoder()
         try Task.checkCancellation()
         for try await byte in bytes {
@@ -405,8 +404,7 @@ enum ModelClient {
             if event.isError { throw Failure.providerError }
             let payload = String(decoding: event.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if payload == "[DONE]" {
-                if !toolCallEmitted, let call = tool.completedCall(allowing: tools) {
-                    toolCallEmitted = true
+                if let call = tool.completedCall(allowing: tools) {
                     try await MainActor.run {
                         try Task.checkCancellation()
                         onToolCall(call)
@@ -423,10 +421,6 @@ enum ModelClient {
             if let reason = primary?.finish_reason {
                 tool.finish(reason)
                 await MainActor.run { onFinishReason(reason) }
-                if !toolCallEmitted, let call = tool.completedCall(allowing: tools) {
-                    toolCallEmitted = true
-                    await MainActor.run { onToolCall(call) }
-                }
             }
             if let text = primary?.delta?.content,
                !text.isEmpty {
